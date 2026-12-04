@@ -24,9 +24,20 @@ DARK_THEME_QSS = """
    Accent:  #c0392b  (crimson — titles, active states only)
    ======================================================================== */
 
-QMainWindow, QWidget#CentralWidget, QStackedWidget {
+QMainWindow, QDialog, QMessageBox, QWidget#CentralWidget, QStackedWidget {
     background-color: #1a1a1a;
     color: #e8e6e3;
+}
+
+QDialog, QMessageBox {
+    background-color: #242220;
+    color: #e8e6e3;
+}
+
+QMessageBox QLabel {
+    background-color: transparent;
+    color: #e8e6e3;
+    font-size: 13px;
 }
 
 QWidget {
@@ -180,6 +191,33 @@ QLabel#MetricSubtext {
 }
 
 /* --- Buttons --- */
+QPushButton {
+    background-color: #2a2827;
+    color: #e8e6e3;
+    border: 1px solid #3d3b39;
+    border-radius: 6px;
+    padding: 7px 16px;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+QPushButton:hover {
+    background-color: #363432;
+    border-color: #5a5856;
+}
+
+QPushButton:pressed {
+    background-color: #1f1e1c;
+}
+
+QPushButton:focus {
+    border: 2px solid #c0392b;
+}
+
+QMessageBox QPushButton, QDialogButtonBox QPushButton {
+    min-width: 76px;
+}
+
 QPushButton#PrimaryButton {
     background-color: #c0392b;
     color: #ffffff;
@@ -300,7 +338,7 @@ QCheckBox::indicator:checked {
 }
 
 /* --- Inputs --- */
-QComboBox, QSpinBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     background-color: #1f1e1c;
     border: 1px solid #3d3b39;
     border-radius: 4px;
@@ -310,11 +348,11 @@ QComboBox, QSpinBox, QDoubleSpinBox {
     font-size: 13px;
 }
 
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {
     border-color: #5a5856;
 }
 
-QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
     border-color: #c0392b;
 }
 
@@ -419,9 +457,20 @@ LIGHT_THEME_QSS = """
    Accent:  #c0392b  (crimson — titles, active states only)
    ======================================================================== */
 
-QMainWindow, QWidget#CentralWidget, QStackedWidget {
+QMainWindow, QDialog, QMessageBox, QWidget#CentralWidget, QStackedWidget {
     background-color: #eae8df;
     color: #2c2a26;
+}
+
+QDialog, QMessageBox {
+    background-color: #f5f4ee;
+    color: #2c2a26;
+}
+
+QMessageBox QLabel {
+    background-color: transparent;
+    color: #2c2a26;
+    font-size: 13px;
 }
 
 QWidget {
@@ -575,6 +624,33 @@ QLabel#MetricSubtext {
 }
 
 /* --- Buttons --- */
+QPushButton {
+    background-color: #eae8df;
+    color: #2c2a26;
+    border: 1px solid #c5c1b8;
+    border-radius: 6px;
+    padding: 7px 16px;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+QPushButton:hover {
+    background-color: #dcd8cc;
+    border-color: #9e9a92;
+}
+
+QPushButton:pressed {
+    background-color: #d0cdc4;
+}
+
+QPushButton:focus {
+    border: 2px solid #c0392b;
+}
+
+QMessageBox QPushButton, QDialogButtonBox QPushButton {
+    min-width: 76px;
+}
+
 QPushButton#PrimaryButton {
     background-color: #c0392b;
     color: #ffffff;
@@ -695,7 +771,7 @@ QCheckBox::indicator:checked {
 }
 
 /* --- Inputs --- */
-QComboBox, QSpinBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     background-color: #ffffff;
     border: 1px solid #c5c1b8;
     border-radius: 4px;
@@ -705,11 +781,11 @@ QComboBox, QSpinBox, QDoubleSpinBox {
     font-size: 13px;
 }
 
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {
     border-color: #9e9a92;
 }
 
-QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
     border-color: #c0392b;
 }
 

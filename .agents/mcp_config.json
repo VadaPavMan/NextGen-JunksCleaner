@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "rea": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Users\\HARSH\\OneDrive\\Desktop\\JunksCleaner-NextGen\\other\\rea\\scripts\\rea.mjs",
+        "mcp"
+      ],
+      "env": {
+        "JAVA_HOME": "C:\\Users\\HARSH\\OneDrive\\Desktop\\JunksCleaner-NextGen\\other\\tools\\jdk-25.0.5.1+2",
+        "GHIDRA_INSTALL_DIR": "C:\\Users\\HARSH\\OneDrive\\Desktop\\JunksCleaner-NextGen\\other\\tools\\ghidra_12.2_PUBLIC"
+      }
+    }
+  }
+}

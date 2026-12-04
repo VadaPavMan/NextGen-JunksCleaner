@@ -21,3 +21,9 @@ add_executable(test_memory_clean
 )
 target_link_libraries(test_memory_clean PRIVATE junkscleaner_native)
 add_test(NAME test_memory_clean COMMAND test_memory_clean)
+
+add_executable(test_uninstaller
+    test_uninstaller.cpp
+)
+target_link_libraries(test_uninstaller PRIVATE junkscleaner_native)
+add_test(NAME test_uninstaller COMMAND test_uninstaller)

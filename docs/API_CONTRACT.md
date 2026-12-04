@@ -24,6 +24,20 @@ Define a stable, versioned C ABI consumed by Python. The ABI is a contract; inte
 - `jc_scan_cleanup_targets`
 - `jc_free_scan_result`
 - `jc_execute_cleanup`
+- `jc_execute_memory_clean`
+- `jc_get_memory_details`
+- `jc_execute_memory_operations`
+- `jc_list_installed_apps`
+- `jc_free_app_list_result`
+- `jc_extract_app_icon`
+- `jc_estimate_app_size`
+- `jc_run_app_uninstaller`
+- `jc_scan_app_leftovers`
+- `jc_free_leftover_scan_result`
+- `jc_execute_leftover_cleanup`
+- `jc_scan_app_registry_leftovers`
+- `jc_free_registry_scan_result`
+- `jc_execute_registry_cleanup`
 - `jc_cancel_operation`
 - `jc_get_last_error_message` or explicit result error payload
 - `jc_free_string` only if the API intentionally returns allocated strings

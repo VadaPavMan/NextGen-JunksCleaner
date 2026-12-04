@@ -4,6 +4,7 @@
 Use a layered architecture:
 
 `PySide6 UI -> Python application/services -> stable C ABI -> native C++ core -> OS adapters`
+`(with Windows startup UAC elevation and a scoped native C++ helper EXE fallback for unprivileged sessions)`
 
 The GUI must not call platform APIs directly. The native core must not depend on Qt or Python. The C ABI is the only supported in-process boundary.
 
@@ -84,7 +85,7 @@ Windows/Linux implementations. They report capabilities and unsupported operatio
 - Avoid detached native threads; task ownership and shutdown must be deterministic.
 
 ## 5. Process and privilege model
-Default architecture is an unprivileged GUI process. Operations needing elevated access should use the narrowest feasible privilege mechanism. Do not elevate the whole application at startup. A privileged helper/service is a later design decision requiring a threat model, authenticated IPC, strict allow-listed commands, and separate review.
+On Windows, per [ADR-0005](DECISIONS.md), the application requests UAC Administrator elevation once at startup (`main.py` via `ShellExecuteExW("runas")` with loop protection) so all Windows NT memory-management operations (`SeProfileSingleProcessPrivilege`, `SeIncreaseQuotaPrivilege`, `SeDebugPrivilege`) and HKLM tasks run without per-operation UAC prompts. If UAC is declined (or in automated `--no-elevate` / headless runs), the GUI runs cleanly in Standard User mode and falls back to the native `jc_mem_helper.exe` helper where needed. On Linux, the GUI runs unprivileged by default.
 
 ## 6. Error handling
 Use explicit result types and error codes. Never use exceptions across the C ABI. Native exceptions must be caught internally. Preserve OS error codes and provide safe human-readable messages.

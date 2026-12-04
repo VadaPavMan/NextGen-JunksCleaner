@@ -31,11 +31,9 @@ Threats include path traversal, symlink/reparse-point escapes, time-of-check/tim
 - Never imply cache reclamation is equivalent to improved performance.
 
 ## 5. Privileges
-- Run GUI unprivileged by default.
-- Request elevation only when an operation requires it.
-- Explain why and what operation needs elevation.
+- On Windows, the desktop application requests UAC Administrator elevation at startup (`ShellExecuteExW("runas")`) per [ADR-0005](DECISIONS.md) so memory-list, cache, working-set, and HKLM operations run without repeated per-action UAC prompts; if UAC is declined (or `--no-elevate` is passed), the GUI falls back gracefully to Standard User mode and uses the scoped native helper (`jc_mem_helper.exe`) with user-readable ACLs if elevation is later requested. On Linux, run the GUI unprivileged by default.
 - Do not store credentials.
-- If a privileged helper is introduced, use a strict allow-listed protocol, authenticated local IPC, input validation, replay protection where applicable, and independent security review.
+- If a privileged helper is used, enforce strict allow-listed CLI arguments, explicit user ACL readability on IPC temp artifacts, and input validation.
 
 ## 6. Native boundary
 - Validate pointers, lengths, enum values, flags, and structure sizes.

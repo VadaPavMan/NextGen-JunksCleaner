@@ -71,3 +71,4 @@ Roadmap is milestone-based. Do not begin later milestones by building UI placeho
 - [ ] Browser/app cache cleaners with explicit per-app rules.
 - [ ] Startup manager (read-only first).
 - [ ] CLI mode using shared services.
+- [x] Application Uninstaller & safe leftover scanner (Windows; Win32, MSI/UserData, Store/AppX, Force Removal, and scoped preview-first file & per-app registry leftover cleanup).

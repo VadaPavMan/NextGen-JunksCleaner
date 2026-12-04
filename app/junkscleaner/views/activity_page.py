@@ -1,8 +1,11 @@
-"""Activity and audit report page displaying historical cleanup records."""
+"""Activity and audit report page displaying historical cleanup and memory operation records."""
 
 import time
 
+from junkscleaner.native.types import JcMemoryCleanExResult
 from junkscleaner.services.cleaner import JunkCleanerService
+from junkscleaner.services.memory import MemoryCleanerService
+from junkscleaner.services.uninstaller import UninstallerService
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -17,11 +20,19 @@ from PySide6.QtWidgets import (
 
 
 class ActivityPage(QWidget):
-    """View displaying historical audit logs of cleanup operations."""
+    """View displaying historical audit logs of cleanup and memory optimization runs."""
 
-    def __init__(self, service: JunkCleanerService, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        service: JunkCleanerService,
+        memory_service: MemoryCleanerService | None = None,
+        uninstaller_service: UninstallerService | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.service = service
+        self.memory_service = memory_service
+        self.uninstaller_service = uninstaller_service
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -36,7 +47,7 @@ class ActivityPage(QWidget):
         title.setObjectName("PageTitle")
         header_text.addWidget(title)
 
-        subtitle = QLabel("Audit trail of cleanup and memory optimization runs")
+        subtitle = QLabel("Audit trail of cleanup and memory-management runs")
         subtitle.setObjectName("PageSubtitle")
         header_text.addWidget(subtitle)
 
@@ -52,16 +63,13 @@ class ActivityPage(QWidget):
 
         # Table
         self.table = QTableWidget()
-        self.table.setColumnCount(6)
+        self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels(
-            ["Timestamp", "Duration", "Selected", "Deleted", "Freed", "Status"]
+            ["Category", "Timestamp", "Duration", "Scope", "Changed / Freed", "Details", "Status"]
         )
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        for col in range(6):
+            self.table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
@@ -71,25 +79,83 @@ class ActivityPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        """Refresh table from service audit history."""
-        history = self.service.get_audit_history()
-        self.table.setRowCount(len(history))
+        """Refresh table from cleanup and memory service audit histories."""
+        cleanup_history = self.service.get_audit_history()
+        memory_history = self.memory_service.get_audit_history() if self.memory_service else []
+        uninstaller_history = (
+            self.uninstaller_service.get_audit_history() if self.uninstaller_service else []
+        )
 
-        for row, rep in enumerate(reversed(history)):
+        rows: list[tuple[str, str, str, str, str, str, str]] = []
+
+        for rep in reversed(cleanup_history):
             ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
-            self.table.setItem(row, 0, QTableWidgetItem(ts_str))
-            self.table.setItem(row, 1, QTableWidgetItem(f"{rep.duration_ms} ms"))
-            self.table.setItem(row, 2, QTableWidgetItem(str(rep.selected_count)))
-            self.table.setItem(row, 3, QTableWidgetItem(str(rep.deleted_count)))
-            self.table.setItem(row, 4, QTableWidgetItem(rep.actual_deleted_display))
-
             status_txt = (
                 "Cancelled"
                 if rep.was_cancelled
                 else ("Partial" if rep.failed_count > 0 or rep.skipped_count > 0 else "Success")
             )
-            self.table.setItem(row, 5, QTableWidgetItem(status_txt))
+            rows.append((
+                "Disk Cleanup",
+                ts_str,
+                f"{rep.duration_ms} ms",
+                f"{rep.selected_count} selected",
+                rep.actual_deleted_display,
+                f"{rep.deleted_count} deleted, {rep.skipped_count} skipped",
+                status_txt,
+            ))
+
+        for entry in reversed(memory_history):
+            ts_str = entry.timestamp_iso[:19].replace("T", " ")
+            res = entry.result
+            if isinstance(res, JcMemoryCleanExResult):
+                op_count = len(res.op_reports)
+                rows.append((
+                    "Memory Op",
+                    ts_str,
+                    f"{res.total_duration_ms} ms",
+                    f"{op_count} operation(s)",
+                    res.available_delta_display,
+                    f"Avail: {res.before_available_display} -> {res.after_available_display}",
+                    entry.status,
+                ))
+            else:
+                rows.append((
+                    "Memory Op",
+                    ts_str,
+                    "--",
+                    res.operations_attempted.name or "Selected",
+                    res.bytes_reclaimed_display,
+                    f"Used: {res.before_used_display} -> {res.after_used_display}",
+                    entry.status,
+                ))
+
+        for rep in reversed(uninstaller_history):
+            ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
+            status_txt = (
+                "Cancelled"
+                if rep.was_cancelled
+                else ("Partial" if rep.failed_count > 0 or rep.skipped_count > 0 else "Success")
+            )
+            rows.append((
+                "App Leftovers",
+                ts_str,
+                f"{rep.duration_ms} ms",
+                f"{rep.selected_count} selected",
+                rep.actual_deleted_display,
+                f"{rep.deleted_count} deleted, {rep.skipped_count} skipped",
+                status_txt,
+            ))
+
+        self.table.setRowCount(len(rows))
+        for row_idx, values in enumerate(rows):
+            for col_idx, val in enumerate(values):
+                self.table.setItem(row_idx, col_idx, QTableWidgetItem(val))
 
     def _clear_history(self) -> None:
         self.service.clear_audit_history()
+        if self.memory_service is not None:
+            self.memory_service.clear_audit_history()
+        if self.uninstaller_service is not None:
+            self.uninstaller_service.clear_audit_history()
         self.refresh()

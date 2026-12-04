@@ -24,10 +24,10 @@ If documents conflict, stop and report the conflict. Do not silently choose an i
 - Preserve working behaviour unless the task explicitly changes it.
 - Do not rewrite the project or replace a library/framework without approval.
 - Do not add dependencies without explaining why, license, maintenance status, size impact, and alternatives.
-- Do not use undocumented OS interfaces as a default implementation.
+- Do not use undocumented OS interfaces as a default implementation except for the explicitly owner-approved Windows NT memory-list/cache/combining classes (`SystemMemoryListInformation`, `SystemFileCacheInformation`, `SystemCombinePhysicalMemoryInformation`, `SystemRegistryReconciliationInformation`) matching WinMemoryCleaner parity ([ADR-0005](docs/DECISIONS.md)).
 - Never run destructive operations against the developer's real machine as a test.
 - Never run cleanup against real user directories during automated tests.
-- Never elevate the entire GUI process just to perform one privileged operation.
+- On Windows, startup UAC elevation via `runas` is owner-approved for full memory-management and registry/uninstaller functionality ([ADR-0005](docs/DECISIONS.md)), with graceful unprivileged fallback when UAC is declined or `--no-elevate` is passed; on Linux, keep the GUI unprivileged.
 - Never silently delete files, modify startup entries, stop processes, disable services, or change system configuration.
 - Treat all paths, filenames, process names, environment variables, and filesystem contents as untrusted input.
 - Keep Windows-specific and Linux-specific code behind platform adapters.

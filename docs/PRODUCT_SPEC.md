@@ -20,7 +20,7 @@ It is not intended to be a magical one-click performance booster. The product sh
 7. Robust handling of permissions, locked files, partial failures, and cancellation.
 
 ## 4. Non-goals for initial releases
-- Registry cleaning or registry repair.
+- General-purpose registry cleaning or registry repair (exception: scoped, preview-first, per-application post-uninstall leftover key removal restricted strictly to verified entries created by the uninstalled application and confirmed explicitly by the user).
 - Driver updates.
 - Antivirus or malware removal.
 - Automatic deletion of downloads, documents, photos, browser profiles, or user-created content.
@@ -28,7 +28,7 @@ It is not intended to be a magical one-click performance booster. The product sh
 - Guaranteed FPS, battery-life, boot-time, or performance improvements.
 - Kernel drivers, kernel modules, or undocumented system hooks.
 - Cloud account, telemetry, or remote device management.
-- Unattended aggressive RAM cleaning.
+- Unattended aggressive RAM cleaning by default (exception: optional user-configured interval, low-free-memory threshold with cooldown, and global hotkey memory maintenance, all disabled by default).
 
 ## 5. Core user journeys
 ### Scan and clean
@@ -61,7 +61,7 @@ It is not intended to be a magical one-click performance booster. The product sh
 - Explain why a file is eligible for deletion.
 - Preview is mandatory for destructive cleanup.
 - Partial success must be visible.
-- Permission requests must be scoped and explained.
+- Permission requests must be transparent and explained (with startup UAC elevation on Windows per ADR-0005).
 - Keyboard navigation, accessible labels, scalable layouts, and localization readiness.
 
 ## 7. Performance goals (initial engineering targets)

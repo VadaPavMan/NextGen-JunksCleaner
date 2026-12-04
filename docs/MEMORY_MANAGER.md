@@ -5,27 +5,32 @@ Provide accurate memory visibility and a small set of clearly explained, optiona
 
 ## 2. Metrics
 Use platform-specific sources and label them correctly:
-- Physical memory total.
-- Physical memory used/in use.
-- Available memory.
-- Cached/standby memory where exposed.
-- Committed memory and commit limit where exposed.
+- Physical memory total, in-use, available, and memory load percentage (`GlobalMemoryStatusEx`).
+- System cache, committed memory, and commit limit (`GetPerformanceInfo` on Windows, `/proc/meminfo` on Linux).
+- Standby, modified, free, and zeroed page lists where exposed by `NtQuerySystemInformation(SystemMemoryListInformation)` (never inferred from `GlobalMemoryStatusEx`).
 - Swap/pagefile use and capacity.
-- Per-process working set/resident set when available.
 
 Do not merge unlike metrics into one "RAM used" value without explanation.
 
 ## 3. Windows operations
-Potential future operations include supported standby-list or working-set-related actions. Each requires API research, minimum OS version, privilege requirements, expected effect, and testing. Prefer documented APIs. Do not copy undocumented Native API calls as a default.
+- **Trim selected process working sets (`JC_MEM_OP_WORKING_SETS`)**: Uses documented Win32 `CreateToolhelp32Snapshot` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA)` + `EmptyWorkingSet()`, honoring configurable process exclusions and recording per-process results without terminating or altering process priorities.
+- **Trim system file cache (`JC_MEM_OP_SYSTEM_CACHE`)**: Uses documented `SetSystemFileCacheSize((SIZE_T)-1, (SIZE_T)-1, 0)` with scoped `SeIncreaseQuotaPrivilege`.
+- **Purge standby list / low-priority standby list (`JC_MEM_OP_STANDBY_LIST`, `JC_MEM_OP_STANDBY_LOW_PRIORITY`)**: Opt-in advanced operations using `NtSetSystemInformation(SystemMemoryListInformation)` with scoped `SeProfileSingleProcessPrivilege` (Windows Vista+).
+- **Flush modified page list (`JC_MEM_OP_MODIFIED_LIST`)**: Opt-in advanced operation flushing dirty pages to backing store via `NtSetSystemInformation(SystemMemoryListInformation, MemoryFlushModifiedList)` with scoped `SeProfileSingleProcessPrivilege` (Windows Vista+).
+- **Combine identical memory pages (`JC_MEM_OP_COMBINED_LIST`)**: Opt-in specialized operation via `NtSetSystemInformation(SystemCombinePhysicalMemoryInformation)` with scoped `SeProfileSingleProcessPrivilege` (Windows 8+).
+- **Reconcile registry hive buffers (`JC_MEM_OP_REGISTRY_CACHE`)**: Opt-in specialized operation via `NtSetSystemInformation(SystemRegistryReconciliationInformation)` (Windows 8.1+, elevated). Does not delete or clean registry entries.
+- **Flush volume file-system buffers (`JC_MEM_OP_MODIFIED_FILE_CACHE`)**: Opt-in storage flush using documented `CreateFileW` + `FlushFileBuffers()` on fixed volumes (requires Administrator privileges). Not a general RAM purge.
 
 ## 4. Linux operations
-Monitoring should use kernel-provided memory statistics with documented parsing and fallback. Do not routinely invoke `drop_caches`. It can evict useful page cache and cause additional disk I/O. Any future advanced action must be disabled by default, require confirmation, and clearly explain that it is not a general performance improvement.
+Monitoring uses `/proc/meminfo` with documented parsing and fallback. `drop_caches` is opt-in and requires root privileges; it is never enabled by default. Windows-only operations (`WORKING_SETS`, `COMBINED_LIST`, `REGISTRY_CACHE`) explicitly return `JC_MEM_OP_STATUS_UNSUPPORTED` / `JC_ERROR_UNSUPPORTED`.
 
-## 5. UX language
-Use names such as "Available memory", "Cached memory", and "Optimize standby cache" only where semantically correct. Avoid "Boost", "instant speed", "guaranteed FPS", or "battery saver" unless independently demonstrated.
+## 5. UX language & opt-in safety
+- Only low-risk working-set trimming is checked by default; all advanced cache/native NT operations require explicit user opt-in and confirmation.
+- Avoid misleading labels such as "Boost", "Delete junk RAM", "Permanently free all RAM", or guaranteed speed/FPS claims.
+- Explain clearly that standby and file-system cache are useful caches whose purging may cause temporary disk I/O and slower launches.
 
-## 6. Measurement
-Capture before/after snapshots using the same metric source and sampling method. Show deltas and note that normal OS activity can change results. Never promise a percentage improvement.
+## 6. Measurement & benchmarking
+Capture before/after `jc_memory_details_t` snapshots around every individual operation. `BenchmarkRunner` executes each selected operation independently, recording duration, native status, and available/standby/cache deltas while noting that concurrent OS activity affects observed numbers.
 
 ## 7. Automation
-Automatic memory optimization is deferred. If later introduced, require explicit opt-in, conservative thresholds, cooldowns, minimum interval, event logging, and an easy disable control.
+Automatic memory optimization remains disabled by default.

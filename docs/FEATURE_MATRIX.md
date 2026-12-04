@@ -15,9 +15,10 @@ Legend: `P0` initial foundation, `P1` next milestone, `P2` later, `Research` req
 | Recycle bin/trash cleanup | Research | Research | P1 | Use platform-supported APIs |
 | Browser cache cleanup | Research | Research | P1 | Browser must be closed; never remove profiles |
 | App-specific cache cleanup | Research | Research | P1 | Per-app rules and version tests |
-| Windows standby-list operation | Research | N/A | P2 | Explain trade-offs; supported API only |
-| Windows working-set trim | Research | N/A | P2 | No blanket claims; per-process effects |
-| Linux drop-caches operation | N/A | Research | P2 | Advanced opt-in only; likely not routine feature |
+| Application uninstaller & file leftovers | Supported | N/A | P1 | Win32, MSI/UserData, Microsoft Store/AppX, Force Removal, and scoped preview-first per-app registry leftover removal |
+| Windows standby-list operation | Supported | N/A | P2 | Full WinMemoryCleaner parity: Modified, Standby, Low-Priority Standby, System Cache, Combined List, Registry Cache, Modified File Cache |
+| Windows working-set trim | Supported | N/A | P2 | Enabled by default (`MemoryEmptyWorkingSets` when exclusions empty; per-process `EmptyWorkingSet` when exclusions set) |
+| Linux drop-caches operation | N/A | Unsupported | P2 | Explicitly unsupported; do not discard kernel caches automatically |
 | Startup app management | Research | Research | P2 | No automatic disabling |
 | Service management | Research | Research | P2 | High risk; defer |
 | Scheduled cleanup | Yes | Yes | P2 | User-configured and opt-in |

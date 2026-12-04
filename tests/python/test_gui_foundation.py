@@ -61,10 +61,18 @@ def test_theme_stylesheets() -> None:
     assert "#Card" in dark_qss
     assert "#PrimaryButton" in dark_qss
     assert "#DangerButton" in dark_qss
+    assert "QMessageBox" in dark_qss
+    assert "QLineEdit" in dark_qss
 
     assert "#Sidebar" in light_qss
     assert "#Card" in light_qss
     assert "#PrimaryButton" in light_qss
+    assert "QMessageBox" in light_qss
+    assert "QMessageBox QLabel" in light_qss
+    assert "QMessageBox QPushButton" in light_qss
+    assert "QLineEdit" in light_qss
+    assert "#f5f4ee" in light_qss
+    assert "#2c2a26" in light_qss
 
 
 def test_dashboard_page_telemetry_display(qapp: QApplication) -> None:
@@ -172,8 +180,14 @@ def test_main_window_navigation(
     )
 
     try:
-        assert window.stack.count() == 5
+        assert window.stack.count() == 6
         assert window.stack.currentIndex() == 0  # Dashboard
+        assert window.btn_dashboard.iconSize().width() >= 28
+        assert window.uninstaller_page.app_table.iconSize().width() >= 30
+
+        window._apply_theme("light")
+        assert qapp.styleSheet() == get_stylesheet("light")
+        window._apply_theme("dark")
 
         # Navigate to Cleaner
         window.btn_cleaner.click()
@@ -183,13 +197,18 @@ def test_main_window_navigation(
         window.btn_memory.click()
         assert window.stack.currentIndex() == 2
 
+        # Navigate to Uninstaller (right after Clean Memory, using uninstaller.png)
+        assert not window.btn_uninstaller.icon().isNull()
+        window.btn_uninstaller.click()
+        assert window.stack.currentIndex() == 3
+
         # Navigate to Activity
         window.btn_activity.click()
-        assert window.stack.currentIndex() == 3
+        assert window.stack.currentIndex() == 4
 
         # Navigate to Settings
         window.btn_settings.click()
-        assert window.stack.currentIndex() == 4
+        assert window.stack.currentIndex() == 5
 
         # Navigate back to Dashboard
         window.btn_dashboard.click()

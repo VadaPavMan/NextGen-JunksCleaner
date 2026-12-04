@@ -1,8 +1,83 @@
 #include "junkscleaner/jc_api.h"
 #include "platform/platform_memory.h"
+#include <cstring>
 #include <exception>
+#include <string>
+#include <vector>
 
 extern "C" {
+
+JC_API jc_status_t jc_get_memory_details(jc_memory_details_t* out_details) {
+    if (!out_details) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (out_details->struct_size != sizeof(jc_memory_details_t)) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (out_details->abi_version != JC_CURRENT_ABI_VERSION) {
+        return JC_ERROR_ABI_MISMATCH;
+    }
+
+    try {
+        if (!junkscleaner::platform::capture_memory_details(out_details)) {
+            return JC_ERROR_INTERNAL;
+        }
+        return JC_OK;
+    } catch (...) {
+        return JC_ERROR_INTERNAL;
+    }
+}
+
+JC_API jc_status_t jc_execute_memory_operations(
+    const jc_memory_clean_ex_params_t* params,
+    jc_memory_clean_ex_result_t* out_result
+) {
+    if (!params || !out_result) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (params->struct_size != sizeof(jc_memory_clean_ex_params_t)) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (params->abi_version != JC_CURRENT_ABI_VERSION) {
+        return JC_ERROR_ABI_MISMATCH;
+    }
+    if (out_result->struct_size != sizeof(jc_memory_clean_ex_result_t)) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (out_result->abi_version != JC_CURRENT_ABI_VERSION) {
+        return JC_ERROR_ABI_MISMATCH;
+    }
+    if (params->operations_mask == JC_MEM_OP_NONE) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+    if (params->exclusion_count > 0 && !params->excluded_process_names) {
+        return JC_ERROR_INVALID_ARGUMENT;
+    }
+
+    try {
+        std::vector<std::string> exclusions;
+        exclusions.reserve(params->exclusion_count);
+        for (uint32_t i = 0; i < params->exclusion_count; ++i) {
+            const char* name = params->excluded_process_names[i];
+            if (name && *name) {
+                exclusions.emplace_back(name);
+            }
+        }
+
+        std::memset(out_result, 0, sizeof(*out_result));
+        out_result->struct_size = sizeof(jc_memory_clean_ex_result_t);
+        out_result->abi_version = JC_CURRENT_ABI_VERSION;
+
+        return junkscleaner::platform::execute_platform_memory_operations(
+            params->operations_mask,
+            exclusions,
+            params->trim_own_working_set != 0,
+            out_result
+        );
+    } catch (...) {
+        return JC_ERROR_INTERNAL;
+    }
+}
 
 JC_API jc_status_t jc_execute_memory_clean(
     const jc_memory_clean_params_t* params,

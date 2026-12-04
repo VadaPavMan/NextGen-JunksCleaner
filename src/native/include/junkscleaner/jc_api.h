@@ -100,12 +100,117 @@ JC_API jc_status_t jc_execute_memory_clean(
 );
 
 /**
+ * Capture detailed physical, commit/pagefile, cache, and memory-list statistics.
+ *
+ * @param out_details Output pointer to jc_memory_details_t with struct_size and abi_version set.
+ * @return JC_OK on success, JC_ERROR_INVALID_ARGUMENT or JC_ERROR_ABI_MISMATCH on contract error.
+ */
+JC_API jc_status_t jc_get_memory_details(jc_memory_details_t* out_details);
+
+/**
+ * Execute selected memory-management operations with process exclusions and per-operation diagnostics.
+ *
+ * @param params Extended parameters including operations_mask and optional excluded process names.
+ * @param out_result Output report receiving before/after snapshots and per-operation results.
+ * @return JC_OK if all requested operations succeeded, JC_ERROR_PARTIAL_SUCCESS if mixed,
+ *         JC_ERROR_UNSUPPORTED if all failed due to lack of OS/platform support,
+ *         JC_ERROR_PERMISSION_DENIED if all failed due to missing privileges,
+ *         or JC_ERROR_INTERNAL on unexpected error.
+ */
+JC_API jc_status_t jc_execute_memory_operations(
+    const jc_memory_clean_ex_params_t* params,
+    jc_memory_clean_ex_result_t* out_result
+);
+
+/**
  * Return a static, human-readable string description for a status code.
  *
  * @param status The status enum value.
  * @return A non-null, static, null-terminated string literal.
  */
 JC_API const char* jc_status_to_string(jc_status_t status);
+
+/**
+ * @brief Enumerate installed desktop applications.
+ * Caller must free non-null *out_result with jc_free_app_list_result().
+ */
+JC_API jc_status_t jc_list_installed_apps(
+    const jc_app_list_options_t* options,
+    jc_app_list_result_t** out_result
+);
+
+/**
+ * @brief Free an application list result allocated by jc_list_installed_apps.
+ */
+JC_API void jc_free_app_list_result(jc_app_list_result_t* result);
+
+/**
+ * @brief Extract a 32x32 RGBA8888 application icon from an icon_source path (optionally ",index").
+ */
+JC_API jc_status_t jc_extract_app_icon(
+    const char* icon_source,
+    jc_app_icon_t* out_icon
+);
+
+/**
+ * @brief Safely measure total regular-file bytes inside a validated install directory.
+ */
+JC_API jc_status_t jc_estimate_app_size(
+    const char* install_location,
+    uint64_t* out_size_bytes
+);
+
+/**
+ * @brief Execute a native application uninstaller command and optionally wait for child processes.
+ */
+JC_API jc_status_t jc_run_app_uninstaller(
+    const jc_uninstall_options_t* options,
+    jc_uninstall_result_t* out_result
+);
+
+/**
+ * @brief Scan safe, allow-listed filesystem locations for application leftovers.
+ * Never scans registry keys. Caller must free *out_result with jc_free_leftover_scan_result().
+ */
+JC_API jc_status_t jc_scan_app_leftovers(
+    const jc_leftover_scan_options_t* options,
+    jc_leftover_scan_result_t** out_result
+);
+
+/**
+ * @brief Free a leftover scan result allocated by jc_scan_app_leftovers.
+ */
+JC_API void jc_free_leftover_scan_result(jc_leftover_scan_result_t* result);
+
+/**
+ * @brief Delete user-confirmed file-system leftover items with TOCTOU & containment validation.
+ */
+JC_API jc_status_t jc_execute_leftover_cleanup(
+    const jc_leftover_clean_options_t* options,
+    jc_cleanup_report_t* out_report
+);
+
+/**
+ * @brief Scan allow-listed, application-specific registry paths for leftover keys/values.
+ * Caller must free non-null *out_result with jc_free_registry_scan_result().
+ */
+JC_API jc_status_t jc_scan_app_registry_leftovers(
+    const jc_registry_scan_options_t* options,
+    jc_registry_scan_result_t** out_result
+);
+
+/**
+ * @brief Free a registry leftover scan result allocated by jc_scan_app_registry_leftovers.
+ */
+JC_API void jc_free_registry_scan_result(jc_registry_scan_result_t* result);
+
+/**
+ * @brief Delete user-confirmed per-application registry leftover keys/values safely.
+ */
+JC_API jc_status_t jc_execute_registry_cleanup(
+    const jc_registry_clean_options_t* options,
+    jc_cleanup_report_t* out_report
+);
 
 #ifdef __cplusplus
 }

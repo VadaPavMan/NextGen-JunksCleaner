@@ -33,9 +33,12 @@ else()
 endif()
 
 # Subdirectories
+if(BUILD_TESTING)
+    include(CTest)
+endif()
+
 add_subdirectory(src/native)
 
 if(BUILD_TESTING)
-    include(CTest)
     add_subdirectory(src/native/tests)
 endif()

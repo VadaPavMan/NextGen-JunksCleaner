@@ -30,7 +30,8 @@ HostInfo get_host_info() {
         JC_CAP_CLEANUP_TEMP_FILES |
         JC_CAP_STORAGE_ANALYZER |
         JC_CAP_PROCESS_MONITORING |
-        JC_CAP_STANDBY_LIST_OPS;
+        JC_CAP_STANDBY_LIST_OPS |
+        JC_CAP_APP_UNINSTALLER;
 
     // Operations requiring elevation on Windows
     info.elevated_capabilities = JC_CAP_STANDBY_LIST_OPS;

@@ -57,6 +57,7 @@ class JcCapabilityFlags(IntFlag):
     PROCESS_MONITORING = 1 << 5
     STANDBY_LIST_OPS = 1 << 6
     DROP_CACHES_OPS = 1 << 7
+    APP_UNINSTALLER = 1 << 8
 
 
 class JcSnapshotValidityFlags(IntFlag):
@@ -476,4 +477,584 @@ class JcMemoryCleanResult:
     @property
     def after_used_display(self) -> str:
         return format_bytes(self.after_used_bytes)
+
+
+JC_MAX_MEMORY_OP_REPORTS: int = 8
+
+
+def format_signed_bytes(delta_bytes: int) -> str:
+    """Format signed byte delta with explicit +/- sign."""
+    if delta_bytes == 0:
+        return "0 B"
+    sign = "+" if delta_bytes > 0 else "-"
+    return f"{sign}{format_bytes(abs(delta_bytes))}"
+
+
+class JcMemoryOpStatus(IntEnum):
+    """Per-operation status matching jc_memory_op_status_t."""
+
+    NOT_REQUESTED = 0
+    SUCCESS = 1
+    FAILED = 2
+    UNSUPPORTED = 3
+    PERMISSION_DENIED = 4
+
+
+class JcMemoryDetailsValidityFlags(IntFlag):
+    """Validity flags matching jc_memory_details_validity_t."""
+
+    NONE = 0
+    PHYS = 1 << 0
+    PAGEFILE = 1 << 1
+    COMMIT = 1 << 2
+    SYSTEM_CACHE = 1 << 3
+    MEMORY_LISTS = 1 << 4
+
+
+class CTypesMemoryDetails(ctypes.Structure):
+    """Internal ctypes structure for jc_memory_details_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("timestamp_ms", ctypes.c_uint64),
+        ("validity_flags", ctypes.c_uint64),
+        ("memory_load_percent", ctypes.c_uint32),
+        ("page_size_bytes", ctypes.c_uint32),
+        ("physical_total_bytes", ctypes.c_uint64),
+        ("physical_available_bytes", ctypes.c_uint64),
+        ("pagefile_total_bytes", ctypes.c_uint64),
+        ("pagefile_available_bytes", ctypes.c_uint64),
+        ("commit_total_bytes", ctypes.c_uint64),
+        ("commit_limit_bytes", ctypes.c_uint64),
+        ("system_cache_bytes", ctypes.c_uint64),
+        ("standby_bytes", ctypes.c_uint64),
+        ("modified_bytes", ctypes.c_uint64),
+        ("free_bytes", ctypes.c_uint64),
+        ("zeroed_bytes", ctypes.c_uint64),
+    ]
+
+
+class CTypesMemoryOpReport(ctypes.Structure):
+    """Internal ctypes structure for jc_memory_op_report_t."""
+
+    _fields_ = [
+        ("operation_flag", ctypes.c_uint32),
+        ("op_status", ctypes.c_uint32),
+        ("native_status", ctypes.c_int32),
+        ("is_ntstatus", ctypes.c_uint32),
+        ("duration_ms", ctypes.c_uint64),
+        ("available_before_bytes", ctypes.c_uint64),
+        ("available_after_bytes", ctypes.c_uint64),
+        ("available_delta_bytes", ctypes.c_int64),
+        ("items_processed", ctypes.c_uint32),
+        ("items_failed", ctypes.c_uint32),
+        ("message", ctypes.c_char * 160),
+    ]
+
+
+class CTypesMemoryCleanExParams(ctypes.Structure):
+    """Internal ctypes structure for jc_memory_clean_ex_params_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("operations_mask", ctypes.c_uint32),
+        ("exclusion_count", ctypes.c_uint32),
+        ("excluded_process_names", ctypes.POINTER(ctypes.c_char_p)),
+        ("trim_own_working_set", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+    ]
+
+
+class CTypesMemoryCleanExResult(ctypes.Structure):
+    """Internal ctypes structure for jc_memory_clean_ex_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("before_details", CTypesMemoryDetails),
+        ("after_details", CTypesMemoryDetails),
+        ("total_duration_ms", ctypes.c_uint64),
+        ("operations_attempted", ctypes.c_uint32),
+        ("operations_succeeded", ctypes.c_uint32),
+        ("operations_failed", ctypes.c_uint32),
+        ("operations_unsupported", ctypes.c_uint32),
+        ("op_report_count", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("op_reports", CTypesMemoryOpReport * JC_MAX_MEMORY_OP_REPORTS),
+    ]
+
+
+@dataclass(frozen=True)
+class JcMemoryDetails:
+    """Detailed memory breakdown from GlobalMemoryStatusEx, GetPerformanceInfo, and memory lists."""
+
+    timestamp_ms: int
+    validity_flags: JcMemoryDetailsValidityFlags
+    memory_load_percent: int
+    page_size_bytes: int
+    physical_total_bytes: int
+    physical_available_bytes: int
+    pagefile_total_bytes: int
+    pagefile_available_bytes: int
+    commit_total_bytes: int
+    commit_limit_bytes: int
+    system_cache_bytes: int
+    standby_bytes: int
+    modified_bytes: int
+    free_bytes: int
+    zeroed_bytes: int
+
+    def is_valid(self, flag: JcMemoryDetailsValidityFlags) -> bool:
+        return bool(self.validity_flags & flag)
+
+    @property
+    def physical_in_use_bytes(self) -> int:
+        return max(0, self.physical_total_bytes - self.physical_available_bytes)
+
+
+@dataclass(frozen=True)
+class JcMemoryOpReport:
+    """Per-operation execution diagnostics."""
+
+    operation_flag: JcMemoryOperationFlags
+    op_status: JcMemoryOpStatus
+    native_status: int
+    is_ntstatus: bool
+    duration_ms: int
+    available_before_bytes: int
+    available_after_bytes: int
+    available_delta_bytes: int
+    items_processed: int
+    items_failed: int
+    message: str
+
+    @property
+    def native_status_display(self) -> str:
+        if self.native_status == 0 and self.op_status == JcMemoryOpStatus.SUCCESS:
+            return "0x00000000" if self.is_ntstatus else "0 (OK)"
+        if self.is_ntstatus:
+            return f"NTSTATUS 0x{self.native_status & 0xFFFFFFFF:08X}"
+        return f"Win32 {self.native_status}"
+
+    @property
+    def available_delta_display(self) -> str:
+        return format_signed_bytes(self.available_delta_bytes)
+
+
+@dataclass(frozen=True)
+class JcMemoryCleanExResult:
+    """Extended memory optimization report with before/after snapshots and per-op diagnostics."""
+
+    overall_status: JcStatus
+    before_details: JcMemoryDetails
+    after_details: JcMemoryDetails
+    total_duration_ms: int
+    operations_attempted: JcMemoryOperationFlags
+    operations_succeeded: JcMemoryOperationFlags
+    operations_failed: JcMemoryOperationFlags
+    operations_unsupported: JcMemoryOperationFlags
+    op_reports: list[JcMemoryOpReport]
+
+    @property
+    def available_delta_bytes(self) -> int:
+        return (
+            self.after_details.physical_available_bytes
+            - self.before_details.physical_available_bytes
+        )
+
+    @property
+    def available_delta_display(self) -> str:
+        return format_signed_bytes(self.available_delta_bytes)
+
+    @property
+    def before_available_display(self) -> str:
+        return format_bytes(self.before_details.physical_available_bytes)
+
+    @property
+    def after_available_display(self) -> str:
+        return format_bytes(self.after_details.physical_available_bytes)
+
+
+class JcAppInstallerType(IntEnum):
+    """Detected installer framework matching jc_app_installer_type_t."""
+
+    UNKNOWN = 0
+    WIN32 = 1
+    MSI = 2
+    INNO = 3
+    NSIS = 4
+    APPX = 5
+
+
+class JcAppHive(IntEnum):
+    """Registry hive view matching jc_app_hive_t."""
+
+    UNKNOWN = 0
+    HKLM_64 = 1
+    HKLM_32 = 2
+    HKCU = 3
+    APPX = 4
+    MSI_USERDATA = 5
+
+
+class JcRegHive(IntEnum):
+    """Registry hive / WOW64 target view matching jc_reg_hive_t."""
+
+    UNKNOWN = 0
+    HKLM_64 = 1
+    HKLM_32 = 2
+    HKCU_64 = 3
+    HKCU_32 = 4
+    HKCR = 5
+
+
+class JcLeftoverCategory(IntEnum):
+    """File leftover category matching jc_leftover_category_t."""
+
+    INSTALL_DIR = 0
+    APPDATA_LOCAL = 1
+    APPDATA_ROAMING = 2
+    PROGRAM_DATA = 3
+    SHORTCUT = 4
+
+
+JC_APP_ICON_SIZE: int = 32
+JC_APP_ICON_BYTES: int = JC_APP_ICON_SIZE * JC_APP_ICON_SIZE * 4
+
+
+class CTypesInstalledApp(ctypes.Structure):
+    """Internal ctypes structure for jc_installed_app_t."""
+
+    _fields_ = [
+        ("app_id", ctypes.c_char * 256),
+        ("display_name", ctypes.c_char * 256),
+        ("publisher", ctypes.c_char * 256),
+        ("display_version", ctypes.c_char * 64),
+        ("install_date", ctypes.c_char * 32),
+        ("install_location", ctypes.c_char * 512),
+        ("uninstall_string", ctypes.c_char * 512),
+        ("quiet_uninstall_string", ctypes.c_char * 512),
+        ("icon_source", ctypes.c_char * 512),
+        ("registry_key_path", ctypes.c_char * 512),
+        ("product_code", ctypes.c_char * 64),
+        ("package_full_name", ctypes.c_char * 256),
+        ("estimated_size_bytes", ctypes.c_uint64),
+        ("installer_type", ctypes.c_uint32),
+        ("hive", ctypes.c_uint32),
+        ("is_windows_installer", ctypes.c_uint32),
+        ("has_quiet_uninstall", ctypes.c_uint32),
+        ("can_uninstall", ctypes.c_uint32),
+        ("is_store_app", ctypes.c_uint32),
+    ]
+
+
+class CTypesAppIcon(ctypes.Structure):
+    """Internal ctypes structure for jc_app_icon_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("has_icon", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("rgba_pixels", ctypes.c_uint8 * JC_APP_ICON_BYTES),
+    ]
+
+
+class CTypesAppListOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_app_list_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("include_system_components", ctypes.c_uint32),
+        ("calculate_missing_sizes", ctypes.c_uint32),
+        ("test_root_override", ctypes.c_char_p),
+    ]
+
+
+class CTypesAppListResult(ctypes.Structure):
+    """Internal ctypes structure for jc_app_list_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("app_count", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("apps", ctypes.POINTER(CTypesInstalledApp)),
+    ]
+
+
+class CTypesUninstallOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_uninstall_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("uninstall_command", ctypes.c_char_p),
+        ("package_full_name", ctypes.c_char_p),
+        ("wait_for_children", ctypes.c_uint32),
+        ("timeout_ms", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesUninstallResult(ctypes.Structure):
+    """Internal ctypes structure for jc_uninstall_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("launched", ctypes.c_uint32),
+        ("exited", ctypes.c_uint32),
+        ("exit_code", ctypes.c_int32),
+        ("timed_out", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("child_processes_waited", ctypes.c_uint32),
+        ("duration_ms", ctypes.c_uint64),
+        ("message", ctypes.c_char * 256),
+    ]
+
+
+class CTypesLeftoverItem(ctypes.Structure):
+    """Internal ctypes structure for jc_leftover_item_t."""
+
+    _fields_ = [
+        ("full_path", ctypes.c_char * 520),
+        ("approved_root", ctypes.c_char * 520),
+        ("size_bytes", ctypes.c_uint64),
+        ("category", ctypes.c_uint32),
+        ("is_locked", ctypes.c_uint32),
+    ]
+
+
+class CTypesLeftoverScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_leftover_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("app_name", ctypes.c_char_p),
+        ("publisher", ctypes.c_char_p),
+        ("install_location", ctypes.c_char_p),
+        ("test_roots_override", ctypes.c_char_p),
+        ("max_depth", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesLeftoverScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_leftover_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("total_estimated_bytes", ctypes.c_uint64),
+        ("item_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesLeftoverItem)),
+    ]
+
+
+class CTypesLeftoverCleanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_leftover_clean_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("item_count", ctypes.c_uint32),
+        ("is_dry_run", ctypes.c_uint32),
+        ("remove_empty_dirs", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesLeftoverItem)),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesRegistryLeftoverItem(ctypes.Structure):
+    """Internal ctypes structure for jc_registry_leftover_item_t."""
+
+    _fields_ = [
+        ("hive", ctypes.c_uint32),
+        ("is_value", ctypes.c_uint32),
+        ("key_path", ctypes.c_char * 512),
+        ("value_name", ctypes.c_char * 256),
+        ("reason", ctypes.c_char * 128),
+    ]
+
+
+class CTypesRegistryScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_registry_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("app_name", ctypes.c_char_p),
+        ("publisher", ctypes.c_char_p),
+        ("install_location", ctypes.c_char_p),
+        ("registry_key_path", ctypes.c_char_p),
+        ("product_code", ctypes.c_char_p),
+        ("source_hive", ctypes.c_uint32),
+        ("is_force_removal", ctypes.c_uint32),
+        ("test_reg_root_override", ctypes.c_char_p),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesRegistryScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_registry_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("item_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesRegistryLeftoverItem)),
+    ]
+
+
+class CTypesRegistryCleanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_registry_clean_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("item_count", ctypes.c_uint32),
+        ("is_dry_run", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesRegistryLeftoverItem)),
+        ("test_reg_root_override", ctypes.c_char_p),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+@dataclass(frozen=True)
+class JcInstalledApp:
+    """Installed desktop application metadata."""
+
+    app_id: str
+    display_name: str
+    publisher: str
+    display_version: str
+    install_date: str
+    install_location: str
+    uninstall_string: str
+    quiet_uninstall_string: str
+    estimated_size_bytes: int
+    installer_type: JcAppInstallerType
+    hive: JcAppHive
+    is_windows_installer: bool
+    has_quiet_uninstall: bool
+    icon_source: str = ""
+    registry_key_path: str = ""
+    product_code: str = ""
+    package_full_name: str = ""
+    can_uninstall: bool = True
+    is_store_app: bool = False
+
+    @property
+    def size_display(self) -> str:
+        if self.estimated_size_bytes <= 0:
+            return "Unknown"
+        return format_bytes(self.estimated_size_bytes)
+
+
+@dataclass(frozen=True)
+class JcAppIcon:
+    """Extracted 32x32 RGBA8888 bitmap for an application icon."""
+
+    width: int
+    height: int
+    has_icon: bool
+    rgba_pixels: bytes
+
+
+@dataclass(frozen=True)
+class JcAppListResult:
+    """Enumerated installed applications result."""
+
+    apps: list[JcInstalledApp]
+
+
+@dataclass(frozen=True)
+class JcUninstallResult:
+    """Outcome of running a native uninstaller command."""
+
+    launched: bool
+    exited: bool
+    exit_code: int
+    timed_out: bool
+    was_cancelled: bool
+    child_processes_waited: int
+    duration_ms: int
+    message: str
+
+
+@dataclass(frozen=True)
+class JcLeftoverItem:
+    """Validated file-system leftover candidate associated with an application."""
+
+    full_path: str
+    approved_root: str
+    size_bytes: int
+    category: JcLeftoverCategory
+    is_locked: bool
+
+    @property
+    def size_display(self) -> str:
+        return format_bytes(self.size_bytes)
+
+
+@dataclass(frozen=True)
+class JcLeftoverScanResult:
+    """Discovered leftover file candidates."""
+
+    total_estimated_bytes: int
+    was_cancelled: bool
+    items: list[JcLeftoverItem]
+
+    @property
+    def total_estimated_display(self) -> str:
+        return format_bytes(self.total_estimated_bytes)
+
+
+@dataclass(frozen=True)
+class JcRegistryLeftoverItem:
+    """Validated registry leftover key or value associated with an application."""
+
+    hive: JcRegHive
+    is_value: bool
+    key_path: str
+    value_name: str
+    reason: str
+
+    @property
+    def hive_prefix(self) -> str:
+        return {
+            JcRegHive.HKLM_64: "HKLM",
+            JcRegHive.HKLM_32: "HKLM (32-bit)",
+            JcRegHive.HKCU_64: "HKCU",
+            JcRegHive.HKCU_32: "HKCU (32-bit)",
+            JcRegHive.HKCR: "HKCR",
+        }.get(self.hive, "UNKNOWN")
+
+    @property
+    def display_path(self) -> str:
+        base = f"{self.hive_prefix}\\{self.key_path}"
+        if self.is_value and self.value_name:
+            return f"{base} [{self.value_name}]"
+        return base
+
+
+@dataclass(frozen=True)
+class JcRegistryScanResult:
+    """Discovered per-application registry leftover candidates."""
+
+    was_cancelled: bool
+    items: list[JcRegistryLeftoverItem]
+
+
 
