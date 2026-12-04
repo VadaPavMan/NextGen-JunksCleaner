@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <sstream>

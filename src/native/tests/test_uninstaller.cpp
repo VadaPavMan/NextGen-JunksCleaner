@@ -24,6 +24,22 @@ namespace fs = std::filesystem;
 int main() {
     std::cout << "[TEST] Starting Uninstaller & Leftover Safety Tests..." << std::endl;
 
+    // 1. ABI validation tests
+    {
+        jc_app_list_result_t* res = nullptr;
+        TEST_ASSERT(jc_list_installed_apps(nullptr, &res) == JC_ERROR_INVALID_ARGUMENT, "Null options rejected");
+
+        jc_app_list_options_t bad_opts{};
+        bad_opts.struct_size = 4;
+        bad_opts.abi_version = JC_CURRENT_ABI_VERSION;
+        TEST_ASSERT(jc_list_installed_apps(&bad_opts, &res) == JC_ERROR_INVALID_ARGUMENT, "Bad struct_size rejected");
+
+        bad_opts.struct_size = sizeof(bad_opts);
+        bad_opts.abi_version = 0xDEADBEEF;
+        TEST_ASSERT(jc_list_installed_apps(&bad_opts, &res) == JC_ERROR_ABI_MISMATCH, "Bad ABI version rejected");
+    }
+
+#ifdef _WIN32
     const auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     fs::path temp_base = fs::temp_directory_path() / ("jc_test_uninst_" + stamp);
     fs::path fixture_dir = temp_base / "fixtures";
@@ -62,21 +78,6 @@ int main() {
 
     std::error_code sym_ec;
     fs::create_symlink(canary, install_dir / "escape_link.dat", sym_ec);
-
-    // 1. ABI validation tests
-    {
-        jc_app_list_result_t* res = nullptr;
-        TEST_ASSERT(jc_list_installed_apps(nullptr, &res) == JC_ERROR_INVALID_ARGUMENT, "Null options rejected");
-
-        jc_app_list_options_t bad_opts{};
-        bad_opts.struct_size = 4;
-        bad_opts.abi_version = JC_CURRENT_ABI_VERSION;
-        TEST_ASSERT(jc_list_installed_apps(&bad_opts, &res) == JC_ERROR_INVALID_ARGUMENT, "Bad struct_size rejected");
-
-        bad_opts.struct_size = sizeof(bad_opts);
-        bad_opts.abi_version = 0xDEADBEEF;
-        TEST_ASSERT(jc_list_installed_apps(&bad_opts, &res) == JC_ERROR_ABI_MISMATCH, "Bad ABI version rejected");
-    }
 
     // 2. Fixture app enumeration, deduplication, MSI synthesis, and unsafe InstallLocation filtering
     {
@@ -300,7 +301,6 @@ int main() {
                     "Unsafe System32 directory size check rejected");
     }
 
-#ifdef _WIN32
     // 6. Registry leftover scanner + dry run + production allow-list safety + cleanup in isolated temp sandbox
     {
         jc_registry_scan_result_t* bad_res = nullptr;
@@ -400,10 +400,56 @@ int main() {
 
         jc_free_registry_scan_result(rres);
     }
-#endif
 
     std::error_code rm_ec;
     fs::remove_all(temp_base, rm_ec);
+#else
+    // Linux: uninstaller operations must explicitly return JC_ERROR_UNSUPPORTED
+    {
+        jc_app_list_options_t opts{};
+        opts.struct_size = sizeof(opts);
+        opts.abi_version = JC_CURRENT_ABI_VERSION;
+        jc_app_list_result_t* res = nullptr;
+        TEST_ASSERT(jc_list_installed_apps(&opts, &res) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_list_installed_apps must return JC_ERROR_UNSUPPORTED");
+
+        jc_app_icon_t icon{};
+        icon.struct_size = sizeof(icon);
+        icon.abi_version = JC_CURRENT_ABI_VERSION;
+        TEST_ASSERT(jc_extract_app_icon("/usr/bin/true,0", &icon) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_extract_app_icon must return JC_ERROR_UNSUPPORTED");
+
+        uint64_t est = 0;
+        TEST_ASSERT(jc_estimate_app_size("/tmp", &est) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_estimate_app_size must return JC_ERROR_UNSUPPORTED");
+
+        jc_uninstall_options_t uopts{};
+        uopts.struct_size = sizeof(uopts);
+        uopts.abi_version = JC_CURRENT_ABI_VERSION;
+        uopts.uninstall_command = "/bin/true";
+        jc_uninstall_result_t ures{};
+        ures.struct_size = sizeof(ures);
+        ures.abi_version = JC_CURRENT_ABI_VERSION;
+        TEST_ASSERT(jc_run_app_uninstaller(&uopts, &ures) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_run_app_uninstaller must return JC_ERROR_UNSUPPORTED");
+
+        jc_leftover_scan_options_t lopts{};
+        lopts.struct_size = sizeof(lopts);
+        lopts.abi_version = JC_CURRENT_ABI_VERSION;
+        lopts.app_name = "SampleApp";
+        jc_leftover_scan_result_t* lres = nullptr;
+        TEST_ASSERT(jc_scan_app_leftovers(&lopts, &lres) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_scan_app_leftovers must return JC_ERROR_UNSUPPORTED");
+
+        jc_registry_scan_options_t ropts{};
+        ropts.struct_size = sizeof(ropts);
+        ropts.abi_version = JC_CURRENT_ABI_VERSION;
+        ropts.app_name = "SampleApp";
+        jc_registry_scan_result_t* rres = nullptr;
+        TEST_ASSERT(jc_scan_app_registry_leftovers(&ropts, &rres) == JC_ERROR_UNSUPPORTED,
+                    "Linux jc_scan_app_registry_leftovers must return JC_ERROR_UNSUPPORTED");
+    }
+#endif
     std::cout << "[PASS] All Uninstaller & Leftover Safety Tests passed!" << std::endl;
     return 0;
 }

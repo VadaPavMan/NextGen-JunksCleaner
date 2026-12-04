@@ -47,7 +47,7 @@ std::string wide_to_utf8_lower_stem(const WCHAR* wide_str) {
 
 void copy_message(char (&dst)[160], const std::string& msg) {
     std::memset(dst, 0, sizeof(dst));
-    size_t n = std::min(msg.size(), sizeof(dst) - 1);
+    size_t n = (std::min)(msg.size(), sizeof(dst) - 1);
     std::memcpy(dst, msg.data(), n);
 }
 
@@ -173,9 +173,10 @@ jc_memory_op_report_t run_system_file_cache_release(
 
     if (methods.nt_set_system_information) {
         win::SystemFileCacheInformation sfci{};
-        const LONG_PTR limit = (sizeof(ULONG_PTR) == 8)
-                                   ? static_cast<LONG_PTR>(-1)
-                                   : static_cast<LONG_PTR>(MAXINT32);
+        LONG_PTR limit = static_cast<LONG_PTR>(-1);
+        if constexpr (sizeof(ULONG_PTR) != 8) {
+            limit = static_cast<LONG_PTR>(INT32_MAX);
+        }
         sfci.MinimumWorkingSet = limit;
         sfci.MaximumWorkingSet = limit;
 
@@ -403,7 +404,7 @@ jc_memory_op_report_t run_combined_page_list(
     if (win::nt_success(status)) {
         report.op_status = JC_MEM_OP_STATUS_SUCCESS;
         uint64_t combined = static_cast<uint64_t>(combine_info.PagesCombined);
-        report.items_processed = static_cast<uint32_t>(std::min<uint64_t>(combined, UINT32_MAX));
+        report.items_processed = static_cast<uint32_t>((std::min<uint64_t>)(combined, UINT32_MAX));
         copy_message(
             report.message,
             "Combined Page List completed (" + std::to_string(combined) + " pages combined)"
@@ -597,10 +598,10 @@ void execute_and_record(
 
     if (after_op.physical_available_bytes >= before_op.physical_available_bytes) {
         uint64_t diff = after_op.physical_available_bytes - before_op.physical_available_bytes;
-        report.available_delta_bytes = static_cast<int64_t>(std::min<uint64_t>(diff, INT64_MAX));
+        report.available_delta_bytes = static_cast<int64_t>((std::min<uint64_t>)(diff, INT64_MAX));
     } else {
         uint64_t diff = before_op.physical_available_bytes - after_op.physical_available_bytes;
-        report.available_delta_bytes = -static_cast<int64_t>(std::min<uint64_t>(diff, INT64_MAX));
+        report.available_delta_bytes = -static_cast<int64_t>((std::min<uint64_t>)(diff, INT64_MAX));
     }
 
     if (report.op_status == JC_MEM_OP_STATUS_SUCCESS) {

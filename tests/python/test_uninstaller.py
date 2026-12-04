@@ -1,11 +1,12 @@
 """Tests for the clean-room Application Uninstaller & Leftover Scanner."""
 
+import platform
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from junkscleaner.native.ffi import NativeCore, get_native_core
+from junkscleaner.native.ffi import JcNativeError, NativeCore, get_native_core
 from junkscleaner.native.types import (
     JcAppHive,
     JcAppInstallerType,
@@ -17,6 +18,7 @@ from junkscleaner.native.types import (
     JcRegHive,
     JcRegistryLeftoverItem,
     JcRegistryScanResult,
+    JcStatus,
 )
 from junkscleaner.services.cleaner import ConfirmationRequiredError
 from junkscleaner.services.uninstaller import UninstallerService
@@ -48,11 +50,18 @@ def isolated_workspace(tmp_path: Path):
 
 
 def test_capability_flag_reported(native_core: NativeCore) -> None:
-    """Windows native core advertises APP_UNINSTALLER capability."""
+    """Windows native core advertises APP_UNINSTALLER; Linux marks it unsupported."""
     caps = native_core.get_capabilities()
-    assert caps.supports(JcCapabilityFlags.APP_UNINSTALLER)
+    if platform.system() == "Windows":
+        assert caps.supports(JcCapabilityFlags.APP_UNINSTALLER)
+    else:
+        assert not caps.supports(JcCapabilityFlags.APP_UNINSTALLER)
+        with pytest.raises(JcNativeError) as exc_info:
+            native_core.list_installed_apps()
+        assert exc_info.value.status == JcStatus.ERROR_UNSUPPORTED
 
 
+@pytest.mark.skipif(platform.system() != "Windows", reason="Windows-only uninstaller backend")
 def test_fixture_app_enumeration_and_safety(
     native_core: NativeCore, isolated_workspace: Path
 ) -> None:
@@ -129,6 +138,7 @@ def test_fixture_app_enumeration_and_safety(
     assert by_name["Broken Orphan App"].can_uninstall is False
 
 
+@pytest.mark.skipif(platform.system() != "Windows", reason="Windows-only uninstaller backend")
 def test_leftover_scan_requires_confirmation_and_cleans_safely(
     native_core: NativeCore, isolated_workspace: Path
 ) -> None:
@@ -268,6 +278,7 @@ def test_uninstaller_page_ui_states(qapp: QApplication, native_core: NativeCore)
     assert page.lo_delete_btn.isEnabled()
 
 
+@pytest.mark.skipif(platform.system() != "Windows", reason="Windows-only uninstaller backend")
 def test_app_icon_extraction_and_ui_enrichment(
     qapp: QApplication, native_core: NativeCore
 ) -> None:
@@ -332,6 +343,7 @@ def test_app_icon_extraction_and_ui_enrichment(
         page.shutdown()
 
 
+@pytest.mark.skipif(platform.system() != "Windows", reason="Windows-only uninstaller backend")
 def test_registry_leftover_scan_confirmation_and_cleanup(
     native_core: NativeCore, isolated_workspace: Path
 ) -> None:
