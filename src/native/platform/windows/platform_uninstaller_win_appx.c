@@ -59,6 +59,14 @@ static const IID kIID_IPackage2 =
 static const IID kIID_IStorageItem =
     {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}};
 
+#if defined(_MSC_VER) && !defined(__MINGW32__)
+typedef __FIAsyncOperationWithProgress_2_Windows__CManagement__CDeployment__CDeploymentResult_Windows__CManagement__CDeployment__CDeploymentProgress
+    jc_appx_remove_op_t;
+#else
+typedef __FIAsyncOperationWithProgress_2_Windows__CManagement__CDeployment__CDeploymentResult_DeploymentProgress
+    jc_appx_remove_op_t;
+#endif
+
 static int load_combase(jc_combase_fn_t* api) {
     memset(api, 0, sizeof(*api));
     api->mod = LoadLibraryW(L"combase.dll");
@@ -261,7 +269,7 @@ int jc_win_remove_appx_package(
             if (SUCCEEDED(insp->lpVtbl->QueryInterface(
                     insp, &kIID_IPackageManager,
                     (void**)&pm)) && pm) {
-                __FIAsyncOperationWithProgress_2_Windows__CManagement__CDeployment__CDeploymentResult_DeploymentProgress* op = NULL;
+                jc_appx_remove_op_t* op = NULL;
                 if (SUCCEEDED(__x_ABI_CWindows_CManagement_CDeployment_CIPackageManager_RemovePackageAsync(
                         pm, pkg_hstr, &op)) && op) {
                     *out_launched = 1;

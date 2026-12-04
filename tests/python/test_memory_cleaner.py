@@ -454,8 +454,8 @@ def test_safe_core_helper_uac_handoff_and_timer_safety(
     assert uac_res.after_details.standby_bytes == 200_000_000
     assert uac_res.op_reports[0].op_status == JcMemoryOpStatus.SUCCESS
 
-    # Single UAC invocation handles full --benchmark array if unprivileged
-    if not svc_with_fake.is_elevated():
+    # Single UAC invocation handles full --benchmark array if unprivileged on Windows
+    if platform.system() == "Windows" and not svc_with_fake.is_elevated():
         uac_calls.clear()
         bench = svc_with_fake.run_benchmark(
             JcMemoryOperationFlags.STANDBY_LIST, allow_uac_elevation=True
