@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.png" alt="JunksCleaner Logo"/>
+  <img src="assets/logo.png" alt="JunksCleaner Logo" width="58"/>
   <h1>JunksCleaner</h1>
   <p><strong>Lightweight, transparent, cross-platform system maintenance, memory optimization, storage analysis, uninstaller, and network diagnostics utility.</strong></p>
 
