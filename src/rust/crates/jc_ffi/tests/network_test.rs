@@ -174,11 +174,10 @@ fn ping_loopback_and_port_probe_local_only_guard() {
         let listener =
             std::net::TcpListener::bind("127.0.0.1:0").expect("must bind localhost ephemeral port");
         let bound_port = listener.local_addr().unwrap().port();
-        let closed_port = if bound_port == u16::MAX {
-            bound_port - 1
-        } else {
-            bound_port + 1
-        };
+        let closed_listener =
+            std::net::TcpListener::bind("127.0.0.1:0").expect("must allocate free closed port");
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
         let custom_ports: [u16; 2] = [bound_port, closed_port];
         let mut local_opts: jc_port_probe_options_t = MaybeUninit::zeroed().assume_init();
         local_opts.struct_size = size_of::<jc_port_probe_options_t>() as u32;
@@ -194,9 +193,13 @@ fn ping_loopback_and_port_probe_local_only_guard() {
         assert_eq!(jc_probe_lan_ports(&local_opts, &mut local_res), JC_OK);
         assert_eq!(local_res.open_count, 1);
         assert_eq!(local_res.entry_count, 1);
-        let first = &*local_res.entries;
-        assert_eq!(first.port, bound_port as u32);
-        assert_eq!(first.state, JC_PORT_OPEN);
+        let entries =
+            core::slice::from_raw_parts(local_res.entries, local_res.entry_count as usize);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.port == bound_port as u32 && e.state == JC_PORT_OPEN)
+        );
         drop(listener);
         jc_free_port_probe_result(&mut local_res);
         assert!(local_res.entries.is_null());

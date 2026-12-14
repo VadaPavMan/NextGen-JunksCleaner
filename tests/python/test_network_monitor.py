@@ -62,11 +62,14 @@ def test_native_ping_and_local_port_guard(native_core: NativeCore) -> None:
             svc.probe_lan_ports(public_ip, custom_ports=[80, 443], timeout_ms=150)
 
     # Loopback target detects an open local listener accurately
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as closed_sock:
+        closed_sock.bind(("127.0.0.1", 0))
+        closed_port = closed_sock.getsockname()[1]
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.bind(("127.0.0.1", 0))
         srv.listen(1)
         bound_port = srv.getsockname()[1]
-        closed_port = bound_port - 1 if bound_port > 1 else bound_port + 1
         local_probe = svc.probe_lan_ports(
             "127.0.0.1", custom_ports=[bound_port, closed_port], timeout_ms=200
         )

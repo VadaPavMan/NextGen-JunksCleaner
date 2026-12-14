@@ -33,6 +33,7 @@ fn main() {
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env == "msvc" {
         println!("cargo:rustc-link-arg-bin=jc_mem_helper=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-bin=jc_mem_helper=/MANIFESTUAC:NO");
         println!("cargo:rustc-link-arg-bin=jc_mem_helper=/MANIFESTINPUT:{manifest_str}");
         return;
     }
