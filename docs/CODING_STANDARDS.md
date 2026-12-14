@@ -8,16 +8,13 @@
 - Use descriptive names; avoid ambiguous abbreviations.
 - No dead code, commented-out implementation blocks, or unexplained TODOs.
 
-## C++
-- C++17 baseline unless an ADR approves a newer standard.
-- RAII for resource ownership.
-- Avoid raw owning pointers.
-- Use `std::filesystem` carefully with explicit symlink/error handling.
-- Catch exceptions at API boundaries.
-- No exceptions across C ABI.
-- Enable strong compiler warnings.
-- Keep platform headers out of public portable headers.
-- Format with clang-format.
+## Rust
+- Rust 2024 edition (`src/rust/Cargo.toml`) with `#![deny(unsafe_op_in_unsafe_fn)]`.
+- Use RAII (`Drop`) guards for Win32/COM/Registry/GDI handles and raw resources.
+- Document every `unsafe` block with concise `// SAFETY:` invariants.
+- Wrap every `extern "C"` FFI entry point in `ffi_guard` (`std::panic::catch_unwind`); never unwind across the C ABI.
+- Keep platform adapters strictly isolated in `jc_platform_windows` and `jc_platform_linux`.
+- Format with `cargo fmt --all` and maintain zero warnings under `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## C ABI
 Follow `API_CONTRACT.md`; public ABI is C-compatible and versioned.

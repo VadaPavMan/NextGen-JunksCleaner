@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/jc_abi",
+    "crates/jc_core",
+    "crates/jc_platform_windows",
+    "crates/jc_platform_linux",
+    "crates/jc_ffi",
+    "crates/jc_mem_helper",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Pending"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[workspace.dependencies]
+jc_abi = { path = "crates/jc_abi" }
+jc_core = { path = "crates/jc_core" }
+jc_platform_windows = { path = "crates/jc_platform_windows" }
+jc_platform_linux = { path = "crates/jc_platform_linux" }
+
+libc = "0.2.191"
+sha2 = "0.10.9"
+windows = { version = "0.101.0", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+panic = "unwind"

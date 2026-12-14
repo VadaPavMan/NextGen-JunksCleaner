@@ -58,6 +58,9 @@ class JcCapabilityFlags(IntFlag):
     STANDBY_LIST_OPS = 1 << 6
     DROP_CACHES_OPS = 1 << 7
     APP_UNINSTALLER = 1 << 8
+    DEEP_CLEANUP = 1 << 9
+    LARGE_FILE_SCAN = 1 << 10
+    DUPLICATE_SCAN = 1 << 11
 
 
 class JcSnapshotValidityFlags(IntFlag):
@@ -83,10 +86,10 @@ JC_MAX_SNAPSHOT_DISKS: int = 8
 
 
 def format_bytes(num_bytes: int) -> str:
-    """Format bytes into binary prefix string (B, KiB, MiB, GiB, TiB)."""
+    """Format bytes into human-readable size string (B, KB, MB, GB, TB)."""
     if num_bytes < 1024:
         return f"{num_bytes} B"
-    units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
+    units = ["B", "KB", "MB", "GB", "TB", "PB"]
     val = float(num_bytes)
     for u in units:
         if val < 1024.0 or u == units[-1]:
@@ -1055,6 +1058,1086 @@ class JcRegistryScanResult:
 
     was_cancelled: bool
     items: list[JcRegistryLeftoverItem]
+
+
+class JcDeviceTelemetryValidityFlags(IntFlag):
+    """Validity flags matching jc_device_telemetry_validity_t."""
+
+    NONE = 0
+    GPU = 1 << 0
+    CPU_TEMP = 1 << 1
+    NET_IO = 1 << 2
+    DISK_IO = 1 << 3
+
+
+class CTypesHardwareInfo(ctypes.Structure):
+    """Internal ctypes structure for jc_hardware_info_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("cpu_physical_cores", ctypes.c_uint32),
+        ("cpu_logical_threads", ctypes.c_uint32),
+        ("total_memory_bytes", ctypes.c_uint64),
+        ("device_name", ctypes.c_char * 128),
+        ("cpu_name", ctypes.c_char * 128),
+        ("gpu_name", ctypes.c_char * 128),
+        ("os_display", ctypes.c_char * 128),
+    ]
+
+
+class CTypesDeviceTelemetry(ctypes.Structure):
+    """Internal ctypes structure for jc_device_telemetry_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("validity_flags", ctypes.c_uint64),
+        ("gpu_usage_percent", ctypes.c_double),
+        ("cpu_temp_celsius", ctypes.c_double),
+        ("net_upload_bps", ctypes.c_uint64),
+        ("net_download_bps", ctypes.c_uint64),
+        ("disk_read_bps", ctypes.c_uint64),
+        ("disk_write_bps", ctypes.c_uint64),
+        ("net_adapter_label", ctypes.c_char * 64),
+    ]
+
+
+@dataclass(frozen=True)
+class JcHardwareInfo:
+    """Static host hardware inventory."""
+
+    cpu_physical_cores: int
+    cpu_logical_threads: int
+    total_memory_bytes: int
+    device_name: str
+    cpu_name: str
+    gpu_name: str
+    os_display: str
+
+    @property
+    def cpu_summary(self) -> str:
+        parts = [self.cpu_name] if self.cpu_name else []
+        if self.cpu_physical_cores > 0 and self.cpu_logical_threads > 0:
+            parts.append(
+                f"{self.cpu_physical_cores} cores \u00b7 {self.cpu_logical_threads} threads"
+            )
+        elif self.cpu_logical_threads > 0:
+            parts.append(f"{self.cpu_logical_threads} threads")
+        return " \u00b7 ".join(parts) if parts else "N/A"
+
+
+@dataclass(frozen=True)
+class JcDeviceTelemetry:
+    """Extended real-time telemetry (GPU %, thermal, disk & network speeds)."""
+
+    validity_flags: JcDeviceTelemetryValidityFlags
+    gpu_usage_percent: float
+    cpu_temp_celsius: float
+    net_upload_bps: int
+    net_download_bps: int
+    disk_read_bps: int
+    disk_write_bps: int
+    net_adapter_label: str
+
+    def is_valid(self, flag: JcDeviceTelemetryValidityFlags) -> bool:
+        return bool(self.validity_flags & flag)
+
+
+def format_rate(bps: int) -> str:
+    """Format byte/s rate using concise B/s, KB/s, MB/s, GB/s units."""
+    val = float(max(0, bps))
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+        if val < 1024.0 or unit == "GB/s":
+            if unit == "B/s":
+                return f"{int(val)} B/s"
+            return f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{bps} B/s"
+
+
+# --- Disk Space, Deep Cleanup, Large File & Duplicate Cleanup Types ---
+
+
+class JcDeleteMode(IntEnum):
+    """Deletion mode matching jc_delete_mode_t."""
+
+    TRASH = 0
+    PERMANENT = 1
+
+
+JC_DISK_PROGRESS_CALLBACK = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_uint64,
+    ctypes.c_uint64,
+    ctypes.c_char_p,
+    ctypes.c_void_p,
+)
+
+
+class CTypesVolumeInfo(ctypes.Structure):
+    """Internal ctypes structure for jc_volume_info_t."""
+
+    _fields_ = [
+        ("mount_point", ctypes.c_char * 128),
+        ("volume_label", ctypes.c_char * 128),
+        ("filesystem_type", ctypes.c_char * 32),
+        ("total_bytes", ctypes.c_uint64),
+        ("free_bytes", ctypes.c_uint64),
+        ("available_bytes", ctypes.c_uint64),
+        ("used_bytes", ctypes.c_uint64),
+        ("is_system_drive", ctypes.c_uint32),
+        ("is_removable", ctypes.c_uint32),
+    ]
+
+
+class CTypesVolumeListResult(ctypes.Structure):
+    """Internal ctypes structure for jc_volume_list_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("volumes", ctypes.POINTER(CTypesVolumeInfo)),
+    ]
+
+
+class CTypesDeepTargetInfo(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_target_info_t."""
+
+    _fields_ = [
+        ("target_id", ctypes.c_char * 32),
+        ("category", ctypes.c_char * 32),
+        ("display_name", ctypes.c_char * 96),
+        ("description", ctypes.c_char * 256),
+        ("resolved_roots", ctypes.c_char * 520),
+        ("risk_level", ctypes.c_uint32),
+        ("is_available", ctypes.c_uint32),
+        ("requires_admin", ctypes.c_uint32),
+        ("default_enabled", ctypes.c_uint32),
+        ("is_browser_target", ctypes.c_uint32),
+        ("browser_is_running", ctypes.c_uint32),
+    ]
+
+
+class CTypesDeepTargetListResult(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_target_list_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("targets", ctypes.POINTER(CTypesDeepTargetInfo)),
+    ]
+
+
+class CTypesDeepScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("target_ids_csv", ctypes.c_char_p),
+        ("test_root_override", ctypes.c_char_p),
+        ("min_age_seconds", ctypes.c_uint64),
+        ("max_depth", ctypes.c_uint32),
+        ("max_items", ctypes.c_uint32),
+        ("include_browser_caches", ctypes.c_uint32),
+        ("include_recycle_bin", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+    ]
+
+
+class CTypesDeepCleanupItem(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_cleanup_item_t."""
+
+    _fields_ = [
+        ("target_id", ctypes.c_char * 32),
+        ("category", ctypes.c_char * 32),
+        ("display_name", ctypes.c_char * 260),
+        ("full_path", ctypes.c_char * 520),
+        ("approved_root", ctypes.c_char * 520),
+        ("risk_level", ctypes.c_uint32),
+        ("size_bytes", ctypes.c_uint64),
+        ("last_modified_ms", ctypes.c_uint64),
+        ("is_locked", ctypes.c_uint32),
+        ("requires_admin", ctypes.c_uint32),
+        ("is_virtual_recycle_bin", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+    ]
+
+
+class CTypesDeepScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("total_estimated_bytes", ctypes.c_uint64),
+        ("duration_ms", ctypes.c_uint64),
+        ("item_count", ctypes.c_uint32),
+        ("skipped_locked_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesDeepCleanupItem)),
+    ]
+
+
+class CTypesDeepCleanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_deep_clean_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("test_root_override", ctypes.c_char_p),
+        ("test_trash_dir_override", ctypes.c_char_p),
+        ("item_count", ctypes.c_uint32),
+        ("is_dry_run", ctypes.c_uint32),
+        ("delete_mode", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesDeepCleanupItem)),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesLargeFileScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_large_file_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("roots_csv", ctypes.c_char_p),
+        ("extension_filter_csv", ctypes.c_char_p),
+        ("min_size_bytes", ctypes.c_uint64),
+        ("max_results", ctypes.c_uint32),
+        ("exclude_os_protected", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+    ]
+
+
+class CTypesLargeFileItem(ctypes.Structure):
+    """Internal ctypes structure for jc_large_file_item_t."""
+
+    _fields_ = [
+        ("full_path", ctypes.c_char * 520),
+        ("file_name", ctypes.c_char * 260),
+        ("parent_dir", ctypes.c_char * 520),
+        ("extension", ctypes.c_char * 32),
+        ("category", ctypes.c_char * 32),
+        ("is_locked", ctypes.c_uint32),
+        ("size_bytes", ctypes.c_uint64),
+        ("last_modified_ms", ctypes.c_uint64),
+        ("last_accessed_ms", ctypes.c_uint64),
+        ("is_read_only", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+    ]
+
+
+class CTypesLargeFileScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_large_file_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("total_files_scanned", ctypes.c_uint64),
+        ("total_matched_count", ctypes.c_uint64),
+        ("total_matched_bytes", ctypes.c_uint64),
+        ("duration_ms", ctypes.c_uint64),
+        ("item_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesLargeFileItem)),
+    ]
+
+
+class CTypesDuplicateScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_duplicate_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("roots_csv", ctypes.c_char_p),
+        ("extension_filter_csv", ctypes.c_char_p),
+        ("min_size_bytes", ctypes.c_uint64),
+        ("max_size_bytes", ctypes.c_uint64),
+        ("max_groups", ctypes.c_uint32),
+        ("exclude_os_protected", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+    ]
+
+
+class CTypesDuplicateItem(ctypes.Structure):
+    """Internal ctypes structure for jc_duplicate_item_t."""
+
+    _fields_ = [
+        ("full_path", ctypes.c_char * 520),
+        ("file_name", ctypes.c_char * 260),
+        ("parent_dir", ctypes.c_char * 520),
+        ("sha256_hex", ctypes.c_char * 65),
+        ("category", ctypes.c_char * 32),
+        ("pad", ctypes.c_uint8 * 3),
+        ("size_bytes", ctypes.c_uint64),
+        ("last_modified_ms", ctypes.c_uint64),
+        ("group_id", ctypes.c_uint32),
+        ("group_copy_count", ctypes.c_uint32),
+        ("suggested_keep", ctypes.c_uint32),
+        ("is_locked", ctypes.c_uint32),
+    ]
+
+
+class CTypesDuplicateScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_duplicate_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("total_files_scanned", ctypes.c_uint64),
+        ("total_duplicate_groups", ctypes.c_uint64),
+        ("total_duplicate_files", ctypes.c_uint64),
+        ("total_reclaimable_bytes", ctypes.c_uint64),
+        ("duration_ms", ctypes.c_uint64),
+        ("item_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesDuplicateItem)),
+    ]
+
+
+class CTypesPathCleanItem(ctypes.Structure):
+    """Internal ctypes structure for jc_path_clean_item_t."""
+
+    _fields_ = [
+        ("full_path", ctypes.c_char * 520),
+        ("expected_size_bytes", ctypes.c_uint64),
+        ("expected_mtime_ms", ctypes.c_uint64),
+    ]
+
+
+class CTypesPathCleanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_path_clean_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("allowed_roots_csv", ctypes.c_char_p),
+        ("test_trash_dir_override", ctypes.c_char_p),
+        ("item_count", ctypes.c_uint32),
+        ("delete_mode", ctypes.c_uint32),
+        ("is_dry_run", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("items", ctypes.POINTER(CTypesPathCleanItem)),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+    ]
+
+
+class CTypesSpaceAnalysisOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_space_analysis_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("root_path", ctypes.c_char_p),
+        ("max_depth", ctypes.c_uint32),
+        ("max_nodes", ctypes.c_uint32),
+        ("skip_os_protected_subtrees", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+    ]
+
+
+class CTypesSpaceNode(ctypes.Structure):
+    """Internal ctypes structure for jc_space_node_t."""
+
+    _fields_ = [
+        ("name", ctypes.c_char * 260),
+        ("full_path", ctypes.c_char * 520),
+        ("parent_path", ctypes.c_char * 520),
+        ("depth", ctypes.c_uint32),
+        ("is_directory", ctypes.c_uint32),
+        ("is_protected", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("pad", ctypes.c_uint32),
+        ("size_bytes", ctypes.c_uint64),
+        ("file_count", ctypes.c_uint64),
+        ("dir_count", ctypes.c_uint64),
+        ("percent_of_root", ctypes.c_double),
+    ]
+
+
+class CTypesSpaceCategory(ctypes.Structure):
+    """Internal ctypes structure for jc_space_category_t."""
+
+    _fields_ = [
+        ("category", ctypes.c_char * 32),
+        ("size_bytes", ctypes.c_uint64),
+        ("file_count", ctypes.c_uint64),
+        ("percent_of_scanned", ctypes.c_double),
+    ]
+
+
+class CTypesSpaceAnalysisResult(ctypes.Structure):
+    """Internal ctypes structure for jc_space_analysis_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("root_path", ctypes.c_char * 520),
+        ("volume_total_bytes", ctypes.c_uint64),
+        ("volume_used_bytes", ctypes.c_uint64),
+        ("volume_available_bytes", ctypes.c_uint64),
+        ("total_scanned_bytes", ctypes.c_uint64),
+        ("total_files_scanned", ctypes.c_uint64),
+        ("total_dirs_scanned", ctypes.c_uint64),
+        ("skipped_count", ctypes.c_uint64),
+        ("duration_ms", ctypes.c_uint64),
+        ("node_count", ctypes.c_uint32),
+        ("category_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("nodes", ctypes.POINTER(CTypesSpaceNode)),
+        ("categories", ctypes.POINTER(CTypesSpaceCategory)),
+    ]
+
+
+@dataclass(frozen=True)
+class JcVolumeInfo:
+    """Mounted fixed/local volume summary."""
+
+    mount_point: str
+    volume_label: str
+    filesystem_type: str
+    total_bytes: int
+    free_bytes: int
+    available_bytes: int
+    used_bytes: int
+    is_system_drive: bool
+    is_removable: bool
+
+
+@dataclass(frozen=True)
+class JcDeepTargetInfo:
+    """Deep Cleanup target catalog entry."""
+
+    target_id: str
+    category: str
+    display_name: str
+    description: str
+    resolved_roots: list[str]
+    risk_level: JcRiskLevel
+    is_available: bool
+    requires_admin: bool
+    default_enabled: bool
+    is_browser_target: bool
+    browser_is_running: bool
+
+
+@dataclass(frozen=True)
+class JcDeepCleanupItem:
+    """Candidate file or virtual bin item for Deep Cleanup."""
+
+    target_id: str
+    category: str
+    display_name: str
+    full_path: str
+    approved_root: str
+    risk_level: JcRiskLevel
+    size_bytes: int
+    last_modified_ms: int
+    is_locked: bool
+    requires_admin: bool
+    is_virtual_recycle_bin: bool = False
+
+
+@dataclass(frozen=True)
+class JcDeepScanResult:
+    """Result from Deep Cleanup scan."""
+
+    total_estimated_bytes: int
+    duration_ms: int
+    skipped_locked_count: int
+    was_cancelled: bool
+    items: list[JcDeepCleanupItem]
+
+
+@dataclass(frozen=True)
+class JcLargeFileItem:
+    """Single discovered large file candidate."""
+
+    full_path: str
+    file_name: str
+    parent_dir: str
+    extension: str
+    category: str
+    is_locked: bool
+    size_bytes: int
+    last_modified_ms: int
+    last_accessed_ms: int
+    is_read_only: bool
+
+
+@dataclass(frozen=True)
+class JcLargeFileScanResult:
+    """Result from Large File Cleanup scan."""
+
+    total_files_scanned: int
+    total_matched_count: int
+    total_matched_bytes: int
+    duration_ms: int
+    was_cancelled: bool
+    items: list[JcLargeFileItem]
+
+
+@dataclass(frozen=True)
+class JcDuplicateItem:
+    """Single file belonging to a SHA-256 verified duplicate group."""
+
+    full_path: str
+    file_name: str
+    parent_dir: str
+    sha256_hex: str
+    category: str
+    size_bytes: int
+    last_modified_ms: int
+    group_id: int
+    group_copy_count: int
+    suggested_keep: bool
+    is_locked: bool
+
+
+@dataclass(frozen=True)
+class JcDuplicateScanResult:
+    """Result from multi-stage Duplicate File Cleanup scan."""
+
+    total_files_scanned: int
+    total_duplicate_groups: int
+    total_duplicate_files: int
+    total_reclaimable_bytes: int
+    duration_ms: int
+    was_cancelled: bool
+    items: list[JcDuplicateItem]
+
+
+@dataclass(frozen=True)
+class JcPathCleanItem:
+    """Explicit file path selection with TOCTOU verification metadata."""
+
+    full_path: str
+    expected_size_bytes: int = 0
+    expected_mtime_ms: int = 0
+
+
+@dataclass(frozen=True)
+class JcSpaceNode:
+    """Directory or direct file entry in Disk Space Analysis."""
+
+    name: str
+    full_path: str
+    parent_path: str
+    depth: int
+    is_directory: bool
+    is_protected: bool
+    size_bytes: int
+    file_count: int
+    dir_count: int
+    percent_of_root: float
+
+
+@dataclass(frozen=True)
+class JcSpaceCategory:
+    """File-type storage category breakdown in Disk Space Analysis."""
+
+    category: str
+    size_bytes: int
+    file_count: int
+    percent_of_scanned: float
+
+
+@dataclass(frozen=True)
+class JcSpaceAnalysisResult:
+    """Complete Disk Space Analysis result for a drive or directory root."""
+
+    root_path: str
+    volume_total_bytes: int
+    volume_used_bytes: int
+    volume_available_bytes: int
+    total_scanned_bytes: int
+    total_files_scanned: int
+    total_dirs_scanned: int
+    skipped_count: int
+    duration_ms: int
+    was_cancelled: bool
+    nodes: list[JcSpaceNode]
+    categories: list[JcSpaceCategory]
+
+
+# --- Network Monitor, Speed Test, Ping/Trace, LAN & Security Types ---
+
+
+class JcNetAdapterKind(IntEnum):
+    """Network adapter classification matching jc_network_adapter_t."""
+
+    OTHER = 0
+    WIFI = 1
+    ETHERNET = 2
+    LOOPBACK = 3
+    VIRTUAL = 4
+
+
+class JcPortState(IntEnum):
+    """TCP port probe state."""
+
+    CLOSED = 0
+    OPEN = 1
+    FILTERED = 2
+
+
+class JcNetRiskLevel(IntEnum):
+    """Diagnostic security risk tag for network ports/links."""
+
+    INFO = 0
+    LOW = 1
+    MEDIUM = 2
+    HIGH = 3
+
+
+class CTypesNetworkAdapter(ctypes.Structure):
+    """Internal ctypes structure for jc_network_adapter_t."""
+
+    _fields_ = [
+        ("adapter_kind", ctypes.c_uint32),
+        ("is_up", ctypes.c_uint32),
+        ("is_default", ctypes.c_uint32),
+        ("has_wifi", ctypes.c_uint32),
+        ("dhcp_enabled", ctypes.c_uint32),
+        ("ipv4_prefix_len", ctypes.c_uint32),
+        ("mtu", ctypes.c_uint32),
+        ("wifi_signal_percent", ctypes.c_uint32),
+        ("wifi_rssi_dbm", ctypes.c_int32),
+        ("wifi_channel", ctypes.c_uint32),
+        ("wifi_freq_mhz", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("tx_link_mbps", ctypes.c_uint64),
+        ("rx_link_mbps", ctypes.c_uint64),
+        ("name", ctypes.c_char * 128),
+        ("description", ctypes.c_char * 256),
+        ("mac_address", ctypes.c_char * 64),
+        ("mac_vendor", ctypes.c_char * 128),
+        ("ipv4_address", ctypes.c_char * 64),
+        ("subnet_mask", ctypes.c_char * 64),
+        ("ipv6_address", ctypes.c_char * 64),
+        ("gateway_ipv4", ctypes.c_char * 64),
+        ("dhcp_server", ctypes.c_char * 64),
+        ("dns_servers", ctypes.c_char * 256),
+        ("wifi_ssid", ctypes.c_char * 128),
+        ("wifi_bssid", ctypes.c_char * 64),
+        ("wifi_phy_type", ctypes.c_char * 64),
+        ("wifi_band", ctypes.c_char * 64),
+        ("wifi_auth", ctypes.c_char * 64),
+        ("wifi_cipher", ctypes.c_char * 64),
+        ("security_note", ctypes.c_char * 128),
+    ]
+
+
+class CTypesNetworkOverview(ctypes.Structure):
+    """Internal ctypes structure for jc_network_overview_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("adapter_count", ctypes.c_uint32),
+        ("has_default_route", ctypes.c_uint32),
+        ("primary_index", ctypes.c_int32),
+        ("reserved0", ctypes.c_uint32),
+        ("timestamp_ms", ctypes.c_uint64),
+        ("adapters", ctypes.POINTER(CTypesNetworkAdapter)),
+        ("primary_gateway", ctypes.c_char * 64),
+        ("primary_dns", ctypes.c_char * 256),
+        ("hostname", ctypes.c_char * 128),
+    ]
+
+
+class CTypesPingOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_ping_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("timeout_ms", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("host", ctypes.c_char * 256),
+    ]
+
+
+class CTypesPingResult(ctypes.Structure):
+    """Internal ctypes structure for jc_ping_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("probes_sent", ctypes.c_uint32),
+        ("probes_received", ctypes.c_uint32),
+        ("packet_loss_percent", ctypes.c_double),
+        ("dns_resolve_ms", ctypes.c_double),
+        ("min_rtt_ms", ctypes.c_double),
+        ("avg_rtt_ms", ctypes.c_double),
+        ("max_rtt_ms", ctypes.c_double),
+        ("jitter_ms", ctypes.c_double),
+        ("last_ttl", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("host", ctypes.c_char * 256),
+        ("resolved_ip", ctypes.c_char * 64),
+        ("error_message", ctypes.c_char * 256),
+    ]
+
+
+class CTypesTracerouteOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_traceroute_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("max_hops", ctypes.c_uint32),
+        ("timeout_ms", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+        ("host", ctypes.c_char * 256),
+    ]
+
+
+class CTypesTracerouteHop(ctypes.Structure):
+    """Internal ctypes structure for jc_traceroute_hop_t."""
+
+    _fields_ = [
+        ("hop_number", ctypes.c_uint32),
+        ("timed_out", ctypes.c_uint32),
+        ("rtt_ms", ctypes.c_double),
+        ("ip_address", ctypes.c_char * 64),
+        ("hostname", ctypes.c_char * 128),
+    ]
+
+
+class CTypesTracerouteResult(ctypes.Structure):
+    """Internal ctypes structure for jc_traceroute_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("hop_count", ctypes.c_uint32),
+        ("reached_target", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("hops", ctypes.POINTER(CTypesTracerouteHop)),
+        ("resolved_ip", ctypes.c_char * 64),
+        ("error_message", ctypes.c_char * 256),
+    ]
+
+
+class CTypesLanScanOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_lan_scan_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("timeout_ms", ctypes.c_uint32),
+        ("include_ping_rtt", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("progress_cb", ctypes.c_void_p),
+        ("user_data", ctypes.c_void_p),
+        ("subnet_cidr", ctypes.c_char * 64),
+    ]
+
+
+class CTypesLanDevice(ctypes.Structure):
+    """Internal ctypes structure for jc_lan_device_t."""
+
+    _fields_ = [
+        ("is_gateway", ctypes.c_uint32),
+        ("is_local_host", ctypes.c_uint32),
+        ("is_reachable", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("rtt_ms", ctypes.c_double),
+        ("ip_address", ctypes.c_char * 64),
+        ("mac_address", ctypes.c_char * 64),
+        ("vendor", ctypes.c_char * 128),
+        ("hostname", ctypes.c_char * 128),
+        ("device_role", ctypes.c_char * 64),
+    ]
+
+
+class CTypesLanScanResult(ctypes.Structure):
+    """Internal ctypes structure for jc_lan_scan_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("device_count", ctypes.c_uint32),
+        ("hosts_probed", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("duration_ms", ctypes.c_uint64),
+        ("devices", ctypes.POINTER(CTypesLanDevice)),
+        ("subnet_cidr", ctypes.c_char * 64),
+        ("gateway_ip", ctypes.c_char * 64),
+        ("local_ip", ctypes.c_char * 64),
+    ]
+
+
+class CTypesPortProbeOptions(ctypes.Structure):
+    """Internal ctypes structure for jc_port_probe_options_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("timeout_ms", ctypes.c_uint32),
+        ("custom_port_count", ctypes.c_uint32),
+        ("cancel_token", ctypes.POINTER(ctypes.c_int32)),
+        ("custom_ports", ctypes.POINTER(ctypes.c_uint16)),
+        ("target_ip", ctypes.c_char * 64),
+    ]
+
+
+class CTypesPortProbeEntry(ctypes.Structure):
+    """Internal ctypes structure for jc_port_probe_entry_t."""
+
+    _fields_ = [
+        ("port", ctypes.c_uint32),
+        ("state", ctypes.c_uint32),
+        ("risk_level", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("service_name", ctypes.c_char * 64),
+        ("banner", ctypes.c_char * 256),
+        ("risk_note", ctypes.c_char * 128),
+    ]
+
+
+class CTypesPortProbeResult(ctypes.Structure):
+    """Internal ctypes structure for jc_port_probe_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("entry_count", ctypes.c_uint32),
+        ("open_count", ctypes.c_uint32),
+        ("was_cancelled", ctypes.c_uint32),
+        ("reserved0", ctypes.c_uint32),
+        ("duration_ms", ctypes.c_uint64),
+        ("entries", ctypes.POINTER(CTypesPortProbeEntry)),
+        ("target_ip", ctypes.c_char * 64),
+    ]
+
+
+class CTypesNetConnection(ctypes.Structure):
+    """Internal ctypes structure for jc_net_connection_t."""
+
+    _fields_ = [
+        ("pid", ctypes.c_uint32),
+        ("local_port", ctypes.c_uint32),
+        ("remote_port", ctypes.c_uint32),
+        ("is_listening", ctypes.c_uint32),
+        ("protocol", ctypes.c_char * 16),
+        ("local_addr", ctypes.c_char * 64),
+        ("remote_addr", ctypes.c_char * 64),
+        ("state", ctypes.c_char * 32),
+        ("process_name", ctypes.c_char * 128),
+    ]
+
+
+class CTypesNetConnectionsResult(ctypes.Structure):
+    """Internal ctypes structure for jc_net_connections_result_t."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("connection_count", ctypes.c_uint32),
+        ("tcp_established_count", ctypes.c_uint32),
+        ("tcp_listening_count", ctypes.c_uint32),
+        ("udp_endpoint_count", ctypes.c_uint32),
+        ("connections", ctypes.POINTER(CTypesNetConnection)),
+    ]
+
+
+@dataclass(frozen=True)
+class JcNetworkAdapter:
+    """Network interface and optional Wi-Fi radio telemetry."""
+
+    adapter_kind: JcNetAdapterKind
+    is_up: bool
+    is_default: bool
+    has_wifi: bool
+    dhcp_enabled: bool
+    ipv4_prefix_len: int
+    mtu: int
+    wifi_signal_percent: int
+    wifi_rssi_dbm: int
+    wifi_channel: int
+    wifi_freq_mhz: int
+    tx_link_mbps: int
+    rx_link_mbps: int
+    name: str
+    description: str
+    mac_address: str
+    mac_vendor: str
+    ipv4_address: str
+    subnet_mask: str
+    ipv6_address: str
+    gateway_ipv4: str
+    dhcp_server: str
+    dns_servers: str
+    wifi_ssid: str
+    wifi_bssid: str
+    wifi_phy_type: str
+    wifi_band: str
+    wifi_auth: str
+    wifi_cipher: str
+    security_note: str
+
+
+@dataclass(frozen=True)
+class JcNetworkOverview:
+    """Host network interface inventory and primary connection summary."""
+
+    has_default_route: bool
+    primary_index: int
+    timestamp_ms: int
+    primary_gateway: str
+    primary_dns: str
+    hostname: str
+    adapters: list[JcNetworkAdapter]
+
+    @property
+    def primary_adapter(self) -> JcNetworkAdapter | None:
+        if 0 <= self.primary_index < len(self.adapters):
+            return self.adapters[self.primary_index]
+        return None
+
+
+@dataclass(frozen=True)
+class JcPingResult:
+    """Result from native ICMP ping diagnostic series."""
+
+    host: str
+    resolved_ip: str
+    dns_resolve_ms: float
+    probes_sent: int
+    probes_received: int
+    packet_loss_percent: float
+    min_rtt_ms: float
+    avg_rtt_ms: float
+    max_rtt_ms: float
+    jitter_ms: float
+    last_ttl: int
+    was_cancelled: bool
+    error_message: str
+
+
+@dataclass(frozen=True)
+class JcTracerouteHop:
+    """Single hop discovered during traceroute."""
+
+    hop_number: int
+    timed_out: bool
+    rtt_ms: float
+    ip_address: str
+    hostname: str
+
+
+@dataclass(frozen=True)
+class JcTracerouteResult:
+    """Result from hop-by-hop traceroute."""
+
+    resolved_ip: str
+    reached_target: bool
+    was_cancelled: bool
+    error_message: str
+    hops: list[JcTracerouteHop]
+
+
+@dataclass(frozen=True)
+class JcLanDevice:
+    """Discovered local Wi-Fi / LAN device."""
+
+    is_gateway: bool
+    is_local_host: bool
+    is_reachable: bool
+    rtt_ms: float
+    ip_address: str
+    mac_address: str
+    vendor: str
+    hostname: str
+    device_role: str
+
+
+@dataclass(frozen=True)
+class JcLanScanResult:
+    """Result from scanning the local `/24` IPv4 subnet."""
+
+    subnet_cidr: str
+    gateway_ip: str
+    local_ip: str
+    hosts_probed: int
+    duration_ms: int
+    was_cancelled: bool
+    devices: list[JcLanDevice]
+
+
+@dataclass(frozen=True)
+class JcPortProbeEntry:
+    """Single open/probed TCP port entry on a local device."""
+
+    port: int
+    state: JcPortState
+    risk_level: JcNetRiskLevel
+    service_name: str
+    banner: str
+    risk_note: str
+
+
+@dataclass(frozen=True)
+class JcPortProbeResult:
+    """Result from local-subnet port & service inspection."""
+
+    target_ip: str
+    open_count: int
+    duration_ms: int
+    was_cancelled: bool
+    entries: list[JcPortProbeEntry]
+
+
+@dataclass(frozen=True)
+class JcNetConnection:
+    """Active TCP/UDP socket bound or connected on the local PC."""
+
+    pid: int
+    local_port: int
+    remote_port: int
+    is_listening: bool
+    protocol: str
+    local_addr: str
+    remote_addr: str
+    state: str
+    process_name: str
+
+
+@dataclass(frozen=True)
+class JcNetConnectionsResult:
+    """Active socket snapshot summary."""
+
+    tcp_established_count: int
+    tcp_listening_count: int
+    udp_endpoint_count: int
+    connections: list[JcNetConnection]
+
+
 
 
 

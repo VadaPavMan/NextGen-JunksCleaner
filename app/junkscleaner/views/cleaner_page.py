@@ -156,23 +156,26 @@ class CleanerPage(QWidget):
         self.scan_button.setEnabled(True)
         self._scan_result = result
 
+        self.table.setUpdatesEnabled(False)
         self.table.blockSignals(True)
-        self.table.setRowCount(len(result.items))
+        try:
+            self.table.setRowCount(len(result.items))
 
-        for row, item in enumerate(result.items):
-            check_item = QTableWidgetItem(item.display_path)
-            check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            check_item.setCheckState(Qt.Checked if not item.is_locked else Qt.Unchecked)
-            self.table.setItem(row, 0, check_item)
+            for row, item in enumerate(result.items):
+                check_item = QTableWidgetItem(item.display_path)
+                check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                check_item.setCheckState(Qt.Checked if not item.is_locked else Qt.Unchecked)
+                self.table.setItem(row, 0, check_item)
 
-            self.table.setItem(row, 1, QTableWidgetItem(item.relative_path))
-            self.table.setItem(row, 2, QTableWidgetItem(item.size_display))
-            self.table.setItem(row, 3, QTableWidgetItem(item.risk_level.name))
+                self.table.setItem(row, 1, QTableWidgetItem(item.relative_path))
+                self.table.setItem(row, 2, QTableWidgetItem(item.size_display))
+                self.table.setItem(row, 3, QTableWidgetItem(item.risk_level.name))
 
-            status_txt = "Locked" if item.is_locked else "Ready"
-            self.table.setItem(row, 4, QTableWidgetItem(status_txt))
-
-        self.table.blockSignals(False)
+                status_txt = "Locked" if item.is_locked else "Ready"
+                self.table.setItem(row, 4, QTableWidgetItem(status_txt))
+        finally:
+            self.table.blockSignals(False)
+            self.table.setUpdatesEnabled(True)
 
         count = len(result.items)
         size_txt = result.total_estimated_display
@@ -198,36 +201,43 @@ class CleanerPage(QWidget):
         return selected
 
     def _update_selection_summary(self) -> None:
-        selected = self._get_selected_items()
-        total_bytes = sum(it.size_bytes for it in selected)
-        self.summary_label.setText(f"{len(selected)} items selected ({format_bytes(total_bytes)})")
-        self.clean_button.setEnabled(len(selected) > 0)
-        self.dry_run_btn.setEnabled(len(selected) > 0)
+        items = self._scan_result.items if self._scan_result else ()
+        count = 0
+        total_bytes = 0
+        for row in range(self.table.rowCount()):
+            cell = self.table.item(row, 0)
+            if cell and cell.checkState() == Qt.Checked and row < len(items):
+                count += 1
+                total_bytes += items[row].size_bytes
+        self.summary_label.setText(f"{count} items selected ({format_bytes(total_bytes)})")
+        self.clean_button.setEnabled(count > 0)
+        self.dry_run_btn.setEnabled(count > 0)
 
     @Slot(QTableWidgetItem)
     def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
         if item.column() == 0:
             self._update_selection_summary()
 
-    @Slot()
-    def _select_all(self) -> None:
+    def _set_all_row_checks(self, state: Qt.CheckState) -> None:
+        self.table.setUpdatesEnabled(False)
         self.table.blockSignals(True)
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item:
-                item.setCheckState(Qt.Checked)
-        self.table.blockSignals(False)
+        try:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item:
+                    item.setCheckState(state)
+        finally:
+            self.table.blockSignals(False)
+            self.table.setUpdatesEnabled(True)
         self._update_selection_summary()
 
     @Slot()
+    def _select_all(self) -> None:
+        self._set_all_row_checks(Qt.Checked)
+
+    @Slot()
     def _deselect_all(self) -> None:
-        self.table.blockSignals(True)
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item:
-                item.setCheckState(Qt.Unchecked)
-        self.table.blockSignals(False)
-        self._update_selection_summary()
+        self._set_all_row_checks(Qt.Unchecked)
 
     def _confirm_and_clean(self, is_dry_run: bool) -> None:
         selected = self._get_selected_items()

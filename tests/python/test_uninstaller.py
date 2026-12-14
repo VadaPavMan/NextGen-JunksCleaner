@@ -510,3 +510,66 @@ def test_force_remove_and_store_app_ui_states(
         assert "registry items selected" in page.lo_summary_label.text()
     finally:
         page.shutdown()
+
+
+def test_uninstaller_service_synthesizes_quiet_msi_flags() -> None:
+    """MSI uninstalls with prefer_quiet=True append /qn /norestart when missing."""
+    mock_native = MagicMock()
+    mock_native.run_app_uninstaller.return_value = MagicMock(
+        exit_code=0,
+        timed_out=False,
+        was_cancelled=False,
+        status=JcStatus.OK,
+        message="Uninstaller completed.",
+    )
+    svc = UninstallerService(native_core=mock_native)
+
+    msi_app = JcInstalledApp(
+        app_id="msi_demo_1",
+        display_name="MSI Demo",
+        display_version="1.0",
+        publisher="Acme",
+        install_location=r"C:\Program Files\Acme\MSI Demo",
+        uninstall_string="MsiExec.exe /I{00000000-0000-0000-0000-000000000001}",
+        quiet_uninstall_string="",
+        install_date="",
+        estimated_size_bytes=0,
+        installer_type=JcAppInstallerType.MSI,
+        hive=JcAppHive.HKLM_64,
+        is_windows_installer=True,
+        has_quiet_uninstall=False,
+        product_code="{00000000-0000-0000-0000-000000000001}",
+    )
+
+    svc.run_uninstaller(msi_app, prefer_quiet=True)
+    assert mock_native.run_app_uninstaller.call_args.kwargs["uninstall_command"] == (
+        "MsiExec.exe /I{00000000-0000-0000-0000-000000000001} /qn /norestart"
+    )
+
+    # Interactive mode preserves raw command without /qn
+    svc.run_uninstaller(msi_app, prefer_quiet=False)
+    assert mock_native.run_app_uninstaller.call_args.kwargs["uninstall_command"] == (
+        "MsiExec.exe /I{00000000-0000-0000-0000-000000000001}"
+    )
+
+    # Already quiet command does not get duplicated
+    already_quiet_msi = JcInstalledApp(
+        app_id="msi_demo_2",
+        display_name="MSI Quiet Demo",
+        display_version="1.0",
+        publisher="Acme",
+        install_location="",
+        uninstall_string="MsiExec.exe /X{00000000-0000-0000-0000-000000000002} /qb",
+        quiet_uninstall_string="",
+        install_date="",
+        estimated_size_bytes=0,
+        installer_type=JcAppInstallerType.MSI,
+        hive=JcAppHive.HKLM_64,
+        is_windows_installer=True,
+        has_quiet_uninstall=False,
+    )
+    svc.run_uninstaller(already_quiet_msi, prefer_quiet=True)
+    assert mock_native.run_app_uninstaller.call_args.kwargs["uninstall_command"] == (
+        "MsiExec.exe /X{00000000-0000-0000-0000-000000000002} /qb"
+    )
+

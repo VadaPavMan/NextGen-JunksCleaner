@@ -5,10 +5,10 @@ Project: JunksCleaner
 Product: Lightweight, cross-platform system maintenance and monitoring desktop app for Windows and Linux.
 
 Chosen direction:
-- Python + PySide6 for GUI.
-- C++ native implementation with a stable C ABI.
-- CMake for native builds.
-- pytest and GoogleTest for testing.
+- Python + PySide6 for GUI (kept untouched behind the C ABI).
+- Pure Rust (2024 edition) native operational core (`src/rust/`, 38-symbol C ABI, `ADR-0007` Accepted — see `docs/RUST_MIGRATION_PLAN.md` and `src/rust/README.md`).
+- Cargo (`src/rust/Cargo.toml`) for native library/helper builds (`junkscleaner_native`, `jc_mem_helper`).
+- pytest, cargo test, cargo clippy, and ruff for testing and verification.
 - Windows and Linux platform adapters.
 - Unprivileged GUI by default.
 - Scan -> preview -> confirmation -> revalidation -> execution for destructive cleanup.

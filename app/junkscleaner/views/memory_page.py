@@ -23,6 +23,7 @@ from junkscleaner.services.memory import (
     MemoryBenchmarkEntry,
     MemoryCleanerService,
 )
+from junkscleaner.views.flow_layout import FlowLayout
 from junkscleaner.workers.memory_worker import MemoryBenchmarkWorker, MemoryCleanWorker
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QColor, QPainter
@@ -130,6 +131,7 @@ class MemoryPage(QWidget):
         self._benchmark_worker: MemoryBenchmarkWorker | None = None
         self._is_elevated = self.service.is_elevated()
         self._has_helper = self.service.has_mem_helper()
+        self._last_modified_bytes: int = 0
 
         self._setup_ui()
         self._load_config_preferences()
@@ -150,7 +152,7 @@ class MemoryPage(QWidget):
         header_text.addWidget(title)
 
         subtitle = QLabel(
-            "Native Windows memory-list & working-set management matching WinMemoryCleaner"
+            "Native Windows memory-list, system cache & working-set optimization"
         )
         subtitle.setObjectName("PageSubtitle")
         subtitle.setWordWrap(True)
@@ -172,7 +174,7 @@ class MemoryPage(QWidget):
         # ── Live RAM Composition (Resource Monitor style) ────────────
         self.telemetry_card = QFrame()
         self.telemetry_card.setObjectName("Card")
-        self.telemetry_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.telemetry_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tl = QVBoxLayout(self.telemetry_card)
         tl.setContentsMargins(16, 14, 16, 14)
         tl.setSpacing(10)
@@ -184,8 +186,7 @@ class MemoryPage(QWidget):
         tl_header.addStretch()
 
         self.btn_refresh = QPushButton("Refresh")
-        self.btn_refresh.setObjectName("SecondaryButton")
-        self.btn_refresh.setFixedHeight(28)
+        self.btn_refresh.setObjectName("CompactButton")
         self.btn_refresh.clicked.connect(self.refresh_details)
         tl_header.addWidget(self.btn_refresh)
         tl.addLayout(tl_header)
@@ -238,44 +239,35 @@ class MemoryPage(QWidget):
 
         layout.addWidget(self.telemetry_card)
 
-        # ── Memory Cleaning Operations (WinMemoryCleaner Parity) ─────
+        # ── Memory Cleaning Operations ────────────────────────────────
         targets_card = QFrame()
         targets_card.setObjectName("Card")
         targets_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tc = QVBoxLayout(targets_card)
         tc.setContentsMargins(16, 14, 16, 14)
-        tc.setSpacing(8)
+        tc.setSpacing(10)
 
-        th_row = QHBoxLayout()
-        tc_title = QLabel("MEMORY CLEANING AREAS (WINMEMORYCLEANER SEQUENCE)")
+        tc_title = QLabel("MEMORY CLEANING AREAS")
         tc_title.setObjectName("CardTitle")
-        th_row.addWidget(tc_title)
-        th_row.addStretch()
+        tc.addWidget(tc_title)
 
-        self.btn_preset_winmem = QPushButton("WinMemoryCleaner Defaults")
-        self.btn_preset_winmem.setObjectName("SecondaryButton")
-        self.btn_preset_winmem.setFixedHeight(26)
-        self.btn_preset_winmem.clicked.connect(self._select_winmem_defaults)
-        th_row.addWidget(self.btn_preset_winmem)
+        preset_flow = FlowLayout(h_spacing=8, v_spacing=8)
 
-        self.btn_preset_safe = QPushButton("Standby & Cache Only")
-        self.btn_preset_safe.setObjectName("SecondaryButton")
-        self.btn_preset_safe.setFixedHeight(26)
+        self.btn_preset_safe = QPushButton("Standby && Cache Only")
+        self.btn_preset_safe.setObjectName("CompactButton")
         self.btn_preset_safe.clicked.connect(self._select_safe_defaults)
-        th_row.addWidget(self.btn_preset_safe)
+        preset_flow.addWidget(self.btn_preset_safe)
 
         btn_select_all = QPushButton("Select All")
-        btn_select_all.setObjectName("SecondaryButton")
-        btn_select_all.setFixedHeight(26)
+        btn_select_all.setObjectName("CompactButton")
         btn_select_all.clicked.connect(self._select_all_targets)
-        th_row.addWidget(btn_select_all)
+        preset_flow.addWidget(btn_select_all)
 
         btn_clear_all = QPushButton("Clear")
-        btn_clear_all.setObjectName("SecondaryButton")
-        btn_clear_all.setFixedHeight(26)
+        btn_clear_all.setObjectName("CompactButton")
         btn_clear_all.clicked.connect(self._clear_all_targets)
-        th_row.addWidget(btn_clear_all)
-        tc.addLayout(th_row)
+        preset_flow.addWidget(btn_clear_all)
+        tc.addLayout(preset_flow)
 
         self._op_checkbox_map: dict[JcMemoryOperationFlags, QCheckBox] = {}
         for flag in ORDERED_MEMORY_OPERATIONS:
@@ -317,7 +309,7 @@ class MemoryPage(QWidget):
         action_row.addWidget(self.btn_benchmark)
 
         self.status_label = QLabel(
-            "Ready for WinMemoryCleaner-parity deep clean."
+            "Ready for native deep memory optimization."
             if self._is_elevated
             else "Running unprivileged (UAC helper fallback ready)."
         )
@@ -440,7 +432,7 @@ class MemoryPage(QWidget):
         ec.addWidget(ec_title)
 
         ec_sub = QLabel(
-            "Empty list (default, matching WinMemoryCleaner) empties all system & user working "
+            "Empty list (default) empties all system & user working "
             "sets for maximum RAM % reduction. Adding processes switches to per-process trimming "
             "that protects the foreground window, critical OS processes, and listed apps."
         )
@@ -448,28 +440,29 @@ class MemoryPage(QWidget):
         ec_sub.setWordWrap(True)
         ec.addWidget(ec_sub)
 
-        excl_controls = QHBoxLayout()
+        excl_controls = FlowLayout(h_spacing=8, v_spacing=8)
         self.exclusion_input = QLineEdit()
+        self.exclusion_input.setMinimumWidth(200)
         self.exclusion_input.setPlaceholderText("Add process to protect (e.g. obs64.exe)")
-        excl_controls.addWidget(self.exclusion_input, 1)
+        excl_controls.addWidget(self.exclusion_input)
 
         self.btn_add_exclusion = QPushButton("Add")
-        self.btn_add_exclusion.setObjectName("SecondaryButton")
+        self.btn_add_exclusion.setObjectName("CompactButton")
         self.btn_add_exclusion.clicked.connect(self._on_add_exclusion)
         excl_controls.addWidget(self.btn_add_exclusion)
 
         self.btn_remove_exclusion = QPushButton("Remove")
-        self.btn_remove_exclusion.setObjectName("SecondaryButton")
+        self.btn_remove_exclusion.setObjectName("CompactButton")
         self.btn_remove_exclusion.clicked.connect(self._on_remove_exclusion)
         excl_controls.addWidget(self.btn_remove_exclusion)
 
         self.btn_reset_exclusions = QPushButton("Protect Critical OS")
-        self.btn_reset_exclusions.setObjectName("SecondaryButton")
+        self.btn_reset_exclusions.setObjectName("CompactButton")
         self.btn_reset_exclusions.clicked.connect(self._on_reset_exclusions)
         excl_controls.addWidget(self.btn_reset_exclusions)
 
         self.btn_clear_exclusions = QPushButton("Clear All (Max Clean)")
-        self.btn_clear_exclusions.setObjectName("SecondaryButton")
+        self.btn_clear_exclusions.setObjectName("CompactButton")
         self.btn_clear_exclusions.clicked.connect(self._on_clear_exclusions)
         excl_controls.addWidget(self.btn_clear_exclusions)
         ec.addLayout(excl_controls)
@@ -479,8 +472,7 @@ class MemoryPage(QWidget):
         ec.addWidget(self.exclusion_list)
         self._reload_exclusion_list()
 
-        auto_row = QHBoxLayout()
-        auto_row.setSpacing(10)
+        auto_row = FlowLayout(h_spacing=10, v_spacing=8)
         auto_row.addWidget(QLabel("Interval (hours, 0=Off):"))
         self.spin_auto_interval = QSpinBox()
         self.spin_auto_interval.setRange(0, 168)
@@ -504,7 +496,6 @@ class MemoryPage(QWidget):
         self.hotkey_input.setMaximumWidth(115)
         self.hotkey_input.editingFinished.connect(self._save_auto_preferences)
         auto_row.addWidget(self.hotkey_input)
-        auto_row.addStretch()
         ec.addLayout(auto_row)
 
         layout.addWidget(excl_card)
@@ -515,7 +506,7 @@ class MemoryPage(QWidget):
         card = QFrame()
         card.setObjectName("OptionCard")
         card.setMinimumHeight(60)
-        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         outer = QVBoxLayout(card)
         outer.setContentsMargins(12, 6, 12, 6)
@@ -544,10 +535,6 @@ class MemoryPage(QWidget):
 
     def _operation_checkboxes(self) -> list[tuple[JcMemoryOperationFlags, QCheckBox]]:
         return [(flag, self._op_checkbox_map[flag]) for flag in ORDERED_MEMORY_OPERATIONS]
-
-    def _select_winmem_defaults(self) -> None:
-        for flag, cb in self._operation_checkboxes():
-            cb.setChecked(bool(WINMEM_PARITY_DEFAULT_MASK & int(flag)))
 
     def _select_safe_defaults(self) -> None:
         for flag, cb in self._operation_checkboxes():
@@ -645,6 +632,7 @@ class MemoryPage(QWidget):
             self.lbl_used_ram.setText(f"In Use: {format_bytes(in_use)}")
             self.lbl_avail_ram.setText(f"Available: {format_bytes(avail)}")
             self.lbl_total_ram.setText(f"Total: {format_bytes(total)}")
+            self._last_modified_bytes = max(0, details.modified_bytes)
             self.composition_bar.set_breakdown(
                 total=total,
                 in_use=in_use,
@@ -684,6 +672,10 @@ class MemoryPage(QWidget):
         if not snap:
             return
 
+        if self.isVisible():
+            self.refresh_details()
+            return
+
         total = snap.memory_total_bytes
         used = snap.memory_used_bytes
         avail = snap.memory_available_bytes
@@ -700,7 +692,7 @@ class MemoryPage(QWidget):
             self.composition_bar.set_breakdown(
                 total=total,
                 in_use=used,
-                modified=0,
+                modified=self._last_modified_bytes,
                 standby=cached,
                 free=max(0, avail - cached),
             )
@@ -801,6 +793,11 @@ class MemoryPage(QWidget):
         mask = self._get_selected_mask()
         if reason in ("Schedule", "LowMemory"):
             mask &= ~int(JcMemoryOperationFlags.WORKING_SETS)
+            if mask == 0:
+                mask = int(
+                    JcMemoryOperationFlags.STANDBY_LOW_PRIORITY
+                    | JcMemoryOperationFlags.SYSTEM_CACHE
+                )
         if mask == 0:
             return False
         self._set_busy(True, f"Running scheduled Safe Core clean ({reason})\u2026")

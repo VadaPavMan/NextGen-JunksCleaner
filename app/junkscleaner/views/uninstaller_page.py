@@ -16,7 +16,9 @@ from junkscleaner.native.types import (
     JcUninstallResult,
     format_bytes,
 )
+from junkscleaner.resources.assets import get_asset_path
 from junkscleaner.services.uninstaller import UninstallerService
+from junkscleaner.views.disk_space_tabs.disk_space_widgets import compare_sort_keys
 from junkscleaner.workers.uninstaller_worker import (
     AppEnrichmentWorker,
     AppListWorker,
@@ -61,14 +63,15 @@ _INDEX_ROLE = Qt.UserRole + 3
 class _SortableTableItem(QTableWidgetItem):
     """Table item supporting numeric or case-insensitive custom sort keys."""
 
-    def __lt__(self, other: QTableWidgetItem) -> bool:
-        a = self.data(_SORT_KEY_ROLE)
-        b = other.data(_SORT_KEY_ROLE)
-        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            return a < b
-        if isinstance(a, str) and isinstance(b, str):
-            return a.lower() < b.lower()
-        return super().__lt__(other)
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, QTableWidgetItem):
+            return False
+        return compare_sort_keys(
+            self.data(_SORT_KEY_ROLE),
+            other.data(_SORT_KEY_ROLE),
+            self.text(),
+            other.text(),
+        )
 
 
 def _qicon_from_rgba(icon: JcAppIcon) -> QIcon | None:
@@ -94,6 +97,8 @@ class UninstallerPage(QWidget):
         self.service = service
         self._apps: list[JcInstalledApp] = []
         self._apps_by_id: dict[str, JcInstalledApp] = {}
+        self._app_row_items: dict[str, QTableWidgetItem] = {}
+        self._items_by_icon_source: dict[str, list[QTableWidgetItem]] = {}
         self._filtered_apps: list[JcInstalledApp] = []
         self._qicons_by_source: dict[str, QIcon] = {}
         self._enriched_sizes: dict[str, int] = {}
@@ -109,7 +114,7 @@ class UninstallerPage(QWidget):
         self._leftover_scan_worker: LeftoverScanWorker | None = None
         self._leftover_clean_worker: LeftoverCleanWorker | None = None
 
-        self._fallback_icon = self.style().standardIcon(QStyle.SP_FileIcon)
+        self._fallback_icon = self._load_fallback_icon("dark")
         self._setup_ui()
         self._apply_support_state()
 
@@ -396,14 +401,16 @@ class UninstallerPage(QWidget):
         if not converted:
             return
 
-        for row in range(self.app_table.rowCount()):
-            cell = self.app_table.item(row, 0)
-            if not cell:
-                continue
-            app_id = cell.data(Qt.UserRole)
-            app = self._apps_by_id.get(app_id)
-            if app and app.icon_source in converted:
-                cell.setIcon(converted[app.icon_source])
+        self.app_table.setUpdatesEnabled(False)
+        self.app_table.blockSignals(True)
+        try:
+            for src, qicon in converted.items():
+                for cell in self._items_by_icon_source.get(src, ()):
+                    if cell.row() >= 0:
+                        cell.setIcon(qicon)
+        finally:
+            self.app_table.blockSignals(False)
+            self.app_table.setUpdatesEnabled(True)
 
     @Slot(dict)
     def _on_sizes_batch(self, batch: dict[str, int]) -> None:
@@ -412,18 +419,24 @@ class UninstallerPage(QWidget):
         self._enriched_sizes.update(batch)
 
         was_sorting = self.app_table.isSortingEnabled()
+        self.app_table.setUpdatesEnabled(False)
+        self.app_table.blockSignals(True)
         self.app_table.setSortingEnabled(False)
-        for row in range(self.app_table.rowCount()):
-            name_cell = self.app_table.item(row, 0)
-            if not name_cell:
-                continue
-            app_id = name_cell.data(Qt.UserRole)
-            if app_id in batch:
-                sz = batch[app_id]
+        try:
+            for app_id, sz in batch.items():
+                name_cell = self._app_row_items.get(app_id)
+                if name_cell is None:
+                    continue
+                row = name_cell.row()
+                if row < 0:
+                    continue
                 size_item = _SortableTableItem(format_bytes(sz))
                 size_item.setData(_SORT_KEY_ROLE, sz)
                 self.app_table.setItem(row, 3, size_item)
-        self.app_table.setSortingEnabled(was_sorting)
+        finally:
+            self.app_table.setSortingEnabled(was_sorting)
+            self.app_table.blockSignals(False)
+            self.app_table.setUpdatesEnabled(True)
         self._update_status_summary()
 
     @Slot(str)
@@ -460,6 +473,23 @@ class UninstallerPage(QWidget):
         self._populate_app_table(self._filtered_apps)
         self._update_status_summary()
 
+    def _load_fallback_icon(self, theme_name: str) -> QIcon:
+        asset_name = (
+            "software_dark.png" if theme_name.lower() == "light" else "software_light.png"
+        )
+        software_icon = QIcon(get_asset_path(asset_name))
+        if not software_icon.isNull():
+            return software_icon
+        return self.style().standardIcon(QStyle.SP_FileIcon)
+
+    def set_theme(self, theme_name: str) -> None:
+        """Update fallback app icon for dark/light mode."""
+        self._fallback_icon = self._load_fallback_icon(theme_name)
+        for app_id, name_item in self._app_row_items.items():
+            app = self._apps_by_id.get(app_id)
+            if app is not None and app.icon_source not in self._qicons_by_source:
+                name_item.setIcon(self._fallback_icon)
+
     def _get_qicon_for_source(self, src: str) -> QIcon:
         if not src:
             return self._fallback_icon
@@ -474,43 +504,54 @@ class UninstallerPage(QWidget):
         return self._fallback_icon
 
     def _populate_app_table(self, apps: list[JcInstalledApp]) -> None:
+        self._app_row_items.clear()
+        self._items_by_icon_source.clear()
         was_sorting = self.app_table.isSortingEnabled()
+        self.app_table.setUpdatesEnabled(False)
+        self.app_table.blockSignals(True)
         self.app_table.setSortingEnabled(False)
-        self.app_table.setRowCount(len(apps))
+        try:
+            self.app_table.setRowCount(len(apps))
 
-        for row, app in enumerate(apps):
-            name_item = _SortableTableItem(app.display_name)
-            name_item.setData(Qt.UserRole, app.app_id)
-            name_item.setData(_SORT_KEY_ROLE, app.display_name)
-            qicon = self._get_qicon_for_source(app.icon_source)
-            name_item.setIcon(qicon)
-            self.app_table.setItem(row, 0, name_item)
+            for row, app in enumerate(apps):
+                name_item = _SortableTableItem(app.display_name)
+                name_item.setData(Qt.UserRole, app.app_id)
+                name_item.setData(_SORT_KEY_ROLE, app.display_name)
+                qicon = self._get_qicon_for_source(app.icon_source)
+                name_item.setIcon(qicon)
+                self.app_table.setItem(row, 0, name_item)
+                self._app_row_items[app.app_id] = name_item
+                if app.icon_source:
+                    self._items_by_icon_source.setdefault(app.icon_source, []).append(name_item)
 
-            pub_txt = app.publisher or "\u2014"
-            pub_item = _SortableTableItem(pub_txt)
-            pub_item.setData(_SORT_KEY_ROLE, pub_txt)
-            self.app_table.setItem(row, 1, pub_item)
+                pub_txt = app.publisher or "\u2014"
+                pub_item = _SortableTableItem(pub_txt)
+                pub_item.setData(_SORT_KEY_ROLE, pub_txt)
+                self.app_table.setItem(row, 1, pub_item)
 
-            ver_txt = app.display_version or "\u2014"
-            ver_item = _SortableTableItem(ver_txt)
-            ver_item.setData(_SORT_KEY_ROLE, ver_txt)
-            self.app_table.setItem(row, 2, ver_item)
+                ver_txt = app.display_version or "\u2014"
+                ver_item = _SortableTableItem(ver_txt)
+                ver_item.setData(_SORT_KEY_ROLE, ver_txt)
+                self.app_table.setItem(row, 2, ver_item)
 
-            eff_sz = self._effective_size_bytes(app)
-            sz_txt = format_bytes(eff_sz) if eff_sz > 0 else "Unknown"
-            size_item = _SortableTableItem(sz_txt)
-            size_item.setData(_SORT_KEY_ROLE, eff_sz)
-            self.app_table.setItem(row, 3, size_item)
+                eff_sz = self._effective_size_bytes(app)
+                sz_txt = format_bytes(eff_sz) if eff_sz > 0 else "Unknown"
+                size_item = _SortableTableItem(sz_txt)
+                size_item.setData(_SORT_KEY_ROLE, eff_sz)
+                self.app_table.setItem(row, 3, size_item)
 
-            type_item = _SortableTableItem(app.installer_type.name)
-            type_item.setData(_SORT_KEY_ROLE, app.installer_type.name)
-            self.app_table.setItem(row, 4, type_item)
+                type_item = _SortableTableItem(app.installer_type.name)
+                type_item.setData(_SORT_KEY_ROLE, app.installer_type.name)
+                self.app_table.setItem(row, 4, type_item)
 
-            hive_item = _SortableTableItem(app.hive.name)
-            hive_item.setData(_SORT_KEY_ROLE, app.hive.name)
-            self.app_table.setItem(row, 5, hive_item)
+                hive_item = _SortableTableItem(app.hive.name)
+                hive_item.setData(_SORT_KEY_ROLE, app.hive.name)
+                self.app_table.setItem(row, 5, hive_item)
+        finally:
+            self.app_table.setSortingEnabled(was_sorting)
+            self.app_table.blockSignals(False)
+            self.app_table.setUpdatesEnabled(True)
 
-        self.app_table.setSortingEnabled(was_sorting)
         self._on_app_selection_changed()
 
     def _get_selected_app(self) -> JcInstalledApp | None:
@@ -701,53 +742,56 @@ class UninstallerPage(QWidget):
                 f"Leftovers for {app_name}: {' and '.join(parts)}"
             )
 
+        self.leftover_table.setUpdatesEnabled(False)
         self.leftover_table.blockSignals(True)
-        self.leftover_table.setRowCount(file_count + reg_count)
+        try:
+            self.leftover_table.setRowCount(file_count + reg_count)
 
-        row = 0
-        for idx, item in enumerate(file_result.items):
-            check_item = QTableWidgetItem(item.full_path)
-            check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            check_item.setCheckState(Qt.Checked if not item.is_locked else Qt.Unchecked)
-            check_item.setData(_KIND_ROLE, "file")
-            check_item.setData(_INDEX_ROLE, idx)
-            self.leftover_table.setItem(row, 0, check_item)
+            row = 0
+            for idx, item in enumerate(file_result.items):
+                check_item = QTableWidgetItem(item.full_path)
+                check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                check_item.setCheckState(Qt.Checked if not item.is_locked else Qt.Unchecked)
+                check_item.setData(_KIND_ROLE, "file")
+                check_item.setData(_INDEX_ROLE, idx)
+                self.leftover_table.setItem(row, 0, check_item)
 
-            cat_lbl = _CATEGORY_LABELS.get(item.category, item.category.name)
-            self.leftover_table.setItem(row, 1, QTableWidgetItem(cat_lbl))
-            self.leftover_table.setItem(row, 2, QTableWidgetItem(item.size_display))
-            self.leftover_table.setItem(
-                row, 3, QTableWidgetItem("Locked" if item.is_locked else "Ready")
-            )
-            row += 1
+                cat_lbl = _CATEGORY_LABELS.get(item.category, item.category.name)
+                self.leftover_table.setItem(row, 1, QTableWidgetItem(cat_lbl))
+                self.leftover_table.setItem(row, 2, QTableWidgetItem(item.size_display))
+                self.leftover_table.setItem(
+                    row, 3, QTableWidgetItem("Locked" if item.is_locked else "Ready")
+                )
+                row += 1
 
-        for idx, r_item in enumerate(reg_result.items):
-            check_item = QTableWidgetItem(r_item.display_path)
-            check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            check_item.setCheckState(Qt.Checked)
-            check_item.setData(_KIND_ROLE, "registry")
-            check_item.setData(_INDEX_ROLE, idx)
-            self.leftover_table.setItem(row, 0, check_item)
+            for idx, r_item in enumerate(reg_result.items):
+                check_item = QTableWidgetItem(r_item.display_path)
+                check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                check_item.setCheckState(Qt.Checked)
+                check_item.setData(_KIND_ROLE, "registry")
+                check_item.setData(_INDEX_ROLE, idx)
+                self.leftover_table.setItem(row, 0, check_item)
 
-            self.leftover_table.setItem(row, 1, QTableWidgetItem(f"Registry ({r_item.reason})"))
-            self.leftover_table.setItem(
-                row,
-                2,
-                QTableWidgetItem("Registry Value" if r_item.is_value else "Registry Key"),
-            )
-            needs_admin = r_item.hive in (
-                JcRegHive.HKLM_64,
-                JcRegHive.HKLM_32,
-                JcRegHive.HKCR,
-            )
-            self.leftover_table.setItem(
-                row,
-                3,
-                QTableWidgetItem("Ready (Admin if HKLM)" if needs_admin else "Ready"),
-            )
-            row += 1
-
-        self.leftover_table.blockSignals(False)
+                self.leftover_table.setItem(row, 1, QTableWidgetItem(f"Registry ({r_item.reason})"))
+                self.leftover_table.setItem(
+                    row,
+                    2,
+                    QTableWidgetItem("Registry Value" if r_item.is_value else "Registry Key"),
+                )
+                needs_admin = r_item.hive in (
+                    JcRegHive.HKLM_64,
+                    JcRegHive.HKLM_32,
+                    JcRegHive.HKCR,
+                )
+                self.leftover_table.setItem(
+                    row,
+                    3,
+                    QTableWidgetItem("Ready (Admin if HKLM)" if needs_admin else "Ready"),
+                )
+                row += 1
+        finally:
+            self.leftover_table.blockSignals(False)
+            self.leftover_table.setUpdatesEnabled(True)
 
         self.lo_action_frame.setEnabled((file_count + reg_count) > 0)
         self._update_leftover_summary()
@@ -789,19 +833,33 @@ class UninstallerPage(QWidget):
         return selected
 
     def _update_leftover_summary(self) -> None:
-        selected_files = self._get_selected_leftovers()
-        selected_regs = self._get_selected_registry_leftovers()
-        total = sum(it.size_bytes for it in selected_files)
-        if selected_regs:
+        file_items = self._leftover_result.items if self._leftover_result else ()
+        reg_items = self._reg_leftover_result.items if self._reg_leftover_result else ()
+        file_cnt = 0
+        reg_cnt = 0
+        total = 0
+        for row in range(self.leftover_table.rowCount()):
+            cell = self.leftover_table.item(row, 0)
+            if not cell or cell.checkState() != Qt.Checked:
+                continue
+            kind = cell.data(_KIND_ROLE)
+            idx = cell.data(_INDEX_ROLE)
+            if kind in ("file", None):
+                item_idx = idx if isinstance(idx, int) else row
+                if 0 <= item_idx < len(file_items):
+                    file_cnt += 1
+                    total += file_items[item_idx].size_bytes
+            elif kind == "registry" and isinstance(idx, int) and 0 <= idx < len(reg_items):
+                reg_cnt += 1
+
+        if reg_cnt:
             self.lo_summary_label.setText(
-                f"{len(selected_files)} files ({format_bytes(total)}) + "
-                f"{len(selected_regs)} registry items selected"
+                f"{file_cnt} files ({format_bytes(total)}) + "
+                f"{reg_cnt} registry items selected"
             )
         else:
-            self.lo_summary_label.setText(
-                f"{len(selected_files)} items selected ({format_bytes(total)})"
-            )
-        has_sel = len(selected_files) > 0 or len(selected_regs) > 0
+            self.lo_summary_label.setText(f"{file_cnt} items selected ({format_bytes(total)})")
+        has_sel = file_cnt > 0 or reg_cnt > 0
         self.lo_dry_run_btn.setEnabled(has_sel)
         self.lo_delete_btn.setEnabled(has_sel)
 
@@ -810,25 +868,26 @@ class UninstallerPage(QWidget):
         if item.column() == 0:
             self._update_leftover_summary()
 
-    @Slot()
-    def _select_all_leftovers(self) -> None:
+    def _set_all_leftover_checks(self, state: Qt.CheckState) -> None:
+        self.leftover_table.setUpdatesEnabled(False)
         self.leftover_table.blockSignals(True)
-        for row in range(self.leftover_table.rowCount()):
-            cell = self.leftover_table.item(row, 0)
-            if cell:
-                cell.setCheckState(Qt.Checked)
-        self.leftover_table.blockSignals(False)
+        try:
+            for row in range(self.leftover_table.rowCount()):
+                cell = self.leftover_table.item(row, 0)
+                if cell:
+                    cell.setCheckState(state)
+        finally:
+            self.leftover_table.blockSignals(False)
+            self.leftover_table.setUpdatesEnabled(True)
         self._update_leftover_summary()
 
     @Slot()
+    def _select_all_leftovers(self) -> None:
+        self._set_all_leftover_checks(Qt.Checked)
+
+    @Slot()
     def _deselect_all_leftovers(self) -> None:
-        self.leftover_table.blockSignals(True)
-        for row in range(self.leftover_table.rowCount()):
-            cell = self.leftover_table.item(row, 0)
-            if cell:
-                cell.setCheckState(Qt.Unchecked)
-        self.leftover_table.blockSignals(False)
-        self._update_leftover_summary()
+        self._set_all_leftover_checks(Qt.Unchecked)
 
     def _confirm_and_clean_leftovers(self, is_dry_run: bool) -> None:
         selected_files = self._get_selected_leftovers()

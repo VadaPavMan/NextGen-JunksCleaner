@@ -138,3 +138,63 @@ def test_system_monitor_background_thread_lifecycle(native_core: NativeCore) -> 
     # Stop service
     service.stop()
     assert not service.is_running
+
+
+def test_hardware_info_telemetry_and_activity_store(
+    native_core: NativeCore, safe_temp_workspace
+) -> None:
+    """Verify jc_get_hardware_info, jc_get_device_telemetry, and ActivityHistoryStore."""
+    from datetime import UTC, datetime, timedelta
+
+    from junkscleaner.native.types import (
+        JcDeviceTelemetryValidityFlags,
+        format_rate,
+    )
+    from junkscleaner.services.activity_store import ActivityHistoryStore
+
+    hw = native_core.get_hardware_info()
+    assert hw.cpu_logical_threads >= 1
+    assert hw.total_memory_bytes > 0
+    assert len(hw.device_name) > 0
+    assert len(hw.cpu_name) > 0
+    assert len(hw.os_display) > 0
+
+    tel = native_core.get_device_telemetry()
+    if tel.is_valid(JcDeviceTelemetryValidityFlags.GPU):
+        assert 0.0 <= tel.gpu_usage_percent <= 100.0
+    assert format_rate(0) == "0 B/s"
+    assert format_rate(2048) == "2.0 KB/s"
+
+    store_path = safe_temp_workspace / "activity.json"
+    store = ActivityHistoryStore(store_path=store_path, persist=True)
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    store.append(
+        category="cleanup",
+        bytes_reclaimed=500 * 1024 * 1024,
+        operation_count=1,
+        timestamp_iso=now.isoformat(),
+    )
+    store.append(
+        category="memory",
+        bytes_reclaimed=1024 * 1024 * 1024,
+        operation_count=2,
+        timestamp_iso=(now - timedelta(days=2)).isoformat(),
+    )
+    store.append(
+        category="cleanup",
+        bytes_reclaimed=256 * 1024 * 1024,
+        operation_count=1,
+        timestamp_iso=(now - timedelta(days=40)).isoformat(),
+    )
+
+    reloaded = ActivityHistoryStore(store_path=store_path, persist=True)
+    series_7, bytes_7, ops_7 = reloaded.aggregate_daily(days=7, category="all", now=now)
+    assert len(series_7) == 7
+    assert ops_7 == 3
+    assert bytes_7 == (500 + 1024) * 1024 * 1024
+
+    _, bytes_clean_90, ops_clean_90 = reloaded.aggregate_daily(
+        days=90, category="cleanup", now=now
+    )
+    assert ops_clean_90 == 2
+    assert bytes_clean_90 == (500 + 256) * 1024 * 1024

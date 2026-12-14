@@ -15,8 +15,10 @@ from junkscleaner.core.config import ConfigManager
 from junkscleaner.core.elevation import relaunch_elevated_at_startup
 from junkscleaner.native.ffi import get_native_core
 from junkscleaner.services.cleaner import JunkCleanerService
+from junkscleaner.services.disk_space import DiskSpaceService
 from junkscleaner.services.memory import MemoryCleanerService
 from junkscleaner.services.monitor import SystemMonitorService
+from junkscleaner.services.network import NetworkService
 from junkscleaner.services.uninstaller import UninstallerService
 from junkscleaner.views.main_window import MainWindow
 
@@ -38,8 +40,10 @@ def main() -> int:
         interval_seconds=config_mgr.config.monitoring_interval_seconds,
     )
     cleaner_service = JunkCleanerService(native_core=native_core)
+    disk_space_service = DiskSpaceService(native_core=native_core)
     memory_service = MemoryCleanerService(native_core=native_core, config_mgr=config_mgr)
     uninstaller_service = UninstallerService(native_core=native_core)
+    network_service = NetworkService(native_core=native_core)
 
     window = MainWindow(
         native_core=native_core,
@@ -48,6 +52,8 @@ def main() -> int:
         cleaner_service=cleaner_service,
         memory_service=memory_service,
         uninstaller_service=uninstaller_service,
+        disk_space_service=disk_space_service,
+        network_service=network_service,
     )
     window.show()
 

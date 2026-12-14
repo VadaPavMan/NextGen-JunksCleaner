@@ -4,6 +4,7 @@ import time
 
 from junkscleaner.native.types import JcMemoryCleanExResult
 from junkscleaner.services.cleaner import JunkCleanerService
+from junkscleaner.services.disk_space import DiskSpaceService
 from junkscleaner.services.memory import MemoryCleanerService
 from junkscleaner.services.uninstaller import UninstallerService
 from PySide6.QtWidgets import (
@@ -27,12 +28,14 @@ class ActivityPage(QWidget):
         service: JunkCleanerService,
         memory_service: MemoryCleanerService | None = None,
         uninstaller_service: UninstallerService | None = None,
+        disk_space_service: DiskSpaceService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.service = service
         self.memory_service = memory_service
         self.uninstaller_service = uninstaller_service
+        self.disk_space_service = disk_space_service
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -84,6 +87,9 @@ class ActivityPage(QWidget):
         memory_history = self.memory_service.get_audit_history() if self.memory_service else []
         uninstaller_history = (
             self.uninstaller_service.get_audit_history() if self.uninstaller_service else []
+        )
+        disk_space_history = (
+            self.disk_space_service.get_audit_history() if self.disk_space_service else []
         )
 
         rows: list[tuple[str, str, str, str, str, str, str]] = []
@@ -147,6 +153,23 @@ class ActivityPage(QWidget):
                 status_txt,
             ))
 
+        for rep in reversed(disk_space_history):
+            ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
+            status_txt = (
+                "Cancelled"
+                if rep.was_cancelled
+                else ("Partial" if rep.failed_count > 0 or rep.skipped_count > 0 else "Success")
+            )
+            rows.append((
+                "Disk Space",
+                ts_str,
+                f"{rep.duration_ms} ms",
+                f"{rep.selected_count} selected",
+                rep.actual_deleted_display,
+                f"{rep.deleted_count} cleaned, {rep.skipped_count} skipped",
+                status_txt,
+            ))
+
         self.table.setRowCount(len(rows))
         for row_idx, values in enumerate(rows):
             for col_idx, val in enumerate(values):
@@ -158,4 +181,6 @@ class ActivityPage(QWidget):
             self.memory_service.clear_audit_history()
         if self.uninstaller_service is not None:
             self.uninstaller_service.clear_audit_history()
+        if self.disk_space_service is not None:
+            self.disk_space_service.clear_audit_history()
         self.refresh()

@@ -29,6 +29,10 @@ This package contains the initial development context for Antigravity.
 - `CHANGELOG.md`
 - `ANTIGRAVITY_WORKFLOW.md`
 - `DEFINITION_OF_DONE.md`
+- `RUST_MIGRATION_PLAN.md` — 9-part master plan for C/C++ -> Rust backend migration.
+
+## src/rust/
+- `README.md` — Rust Cargo workspace layout, commands, FFI rules & Part tracker.
 
 ## .antigravity/
 - `context.md` — compact persistent project context.

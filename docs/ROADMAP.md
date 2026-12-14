@@ -42,10 +42,12 @@ Roadmap is milestone-based. Do not begin later milestones by building UI placeho
 
 **Exit:** Complete end-to-end scan/preview/clean flow on Windows and Linux. [PASSED]
 
-## M4 — Storage analyzer and process visibility
-- [ ] Volume overview.
-- [ ] Directory size scan with exclusions and cancellation.
+## M4 — Storage analyzer, Disk Space cleanup & process visibility
+- [x] Volume overview.
+- [x] Directory size scan & category breakdown with exclusions and cancellation.
+- [x] Deep Cleanup multi-target backend, Large File Cleanup backend, and 3-stage SHA-256 Duplicate Cleanup backend.
 - [ ] Process list/basic metrics with permission handling.
+- [x] Disk Space GUI page integration.
 
 **Exit:** Bounded resource usage and tested filesystem boundary handling.
 
@@ -72,3 +74,15 @@ Roadmap is milestone-based. Do not begin later milestones by building UI placeho
 - [ ] Startup manager (read-only first).
 - [ ] CLI mode using shared services.
 - [x] Application Uninstaller & safe leftover scanner (Windows; Win32, MSI/UserData, Store/AppX, Force Removal, and scoped preview-first file & per-app registry leftover cleanup).
+
+## M8 — Native Core Migration (C/C++ to Rust — Complete)
+See [`docs/RUST_MIGRATION_PLAN.md`](RUST_MIGRATION_PLAN.md) (`ADR-0007` Accepted):
+- [x] Part 1: Rust Cargo workspace, full `#[repr(C)]` C ABI mirror & capability/version exports
+- [x] Part 2: Path safety engine & Quick Junk Cleaner
+- [x] Part 3: System snapshot, hardware inventory & PDH/`/proc` telemetry
+- [x] Part 4: Native memory cleaner (7-area WinMemoryCleaner parity + Linux) & `jc_mem_helper.exe`
+- [x] Part 5: Disk Space volumes, multi-target Deep Cleanup & Disk Space Analysis
+- [x] Part 6: Large File finder, 3-stage SHA-256 Duplicate engine & TOCTOU Path Cleanup
+- [x] Part 7: Uninstaller core (Win32/MSI discovery, RGBA icon extraction, dir size, safe process exec)
+- [x] Part 8: Microsoft Store (WinRT `PackageManager`) AppX & deep file/registry leftover engine
+- [x] Part 9: Benchmarks, `ffi.py`/`memory.py` default load path switch, CI/docs cutover & legacy C++ retirement

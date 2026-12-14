@@ -1,7 +1,7 @@
 # AGENTS.md — JunksCleaner Development Contract
 
 ## Mission
-Build JunksCleaner as a lightweight, reliable, transparent, cross-platform desktop system-maintenance application for Windows and Linux. Python/PySide6 owns the GUI. A native C/C++ core owns privileged and performance-sensitive system operations. A stable C ABI separates them.
+Build JunksCleaner as a lightweight, reliable, transparent, cross-platform desktop system-maintenance application for Windows and Linux. Python/PySide6 owns the GUI. A native Rust core (`src/rust/`) owns privileged and performance-sensitive system operations. A stable 38-symbol C ABI separates them ([ADR-0007](docs/DECISIONS.md)).
 
 ## Authority and precedence
 Read these files before changing code:
@@ -33,7 +33,7 @@ If documents conflict, stop and report the conflict. Do not silently choose an i
 - Keep Windows-specific and Linux-specific code behind platform adapters.
 - Keep GUI code free of OS-specific cleanup implementation.
 - Keep native core independent of Qt/PySide and Python runtime.
-- Do not expose C++ classes, STL containers, exceptions, or compiler-specific types across the C ABI.
+- Do not expose Rust types, panics, or compiler-specific layouts across the C ABI; wrap every `extern "C"` entrypoint in `ffi_guard` (`catch_unwind`).
 - Do not return pointers to temporary memory across the ABI.
 - Do not swallow errors. Return structured status and diagnostic information.
 - Update documentation and tests whenever behaviour, API, configuration, or supported platforms change.

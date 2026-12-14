@@ -150,8 +150,12 @@ def test_memory_page_ui(qapp: QApplication, native_core: NativeCore) -> None:
         )
         page._on_clean_finished(fake_res)
         assert page.result_card.isHidden() is False
-        assert "1.00 GiB" in page.res_reclaimed_label.text()
+        assert "1.00 GB" in page.res_reclaimed_label.text()
         assert "Trimmed: 10" in page.res_processes.text()
+
+        # WinMemoryCleaner & Mem Reduct preset buttons removed from UI
+        assert not hasattr(page, "btn_preset_winmem")
+        assert not hasattr(page, "btn_preset_memreduct")
 
         # Test presets, select all, and clear all
         page._select_safe_defaults()
@@ -160,9 +164,6 @@ def test_memory_page_ui(qapp: QApplication, native_core: NativeCore) -> None:
             | JcMemoryOperationFlags.STANDBY_LIST
             | JcMemoryOperationFlags.SYSTEM_CACHE
         )
-
-        page._select_winmem_defaults()
-        assert page._get_selected_mask() == 127
 
         page._clear_all_targets()
         assert page._get_selected_mask() == int(JcMemoryOperationFlags.NONE)
@@ -572,4 +573,96 @@ def test_auto_optimizer_hotkey_and_ui_persistence(
         assert reloaded_cfg.memory_auto_low_free_percent == 15
         assert reloaded_cfg.memory_hotkey_enabled is True
     finally:
+        page.close()
+
+
+def test_memreduct_preset_release_own_memory_and_snapshot_preservation(
+    qapp: QApplication, native_core: NativeCore, monkeypatch
+) -> None:
+    """Verify Mem Reduct default preset, GC/working-set self-release, and snapshot integrity."""
+    del qapp
+    from junkscleaner.native.types import JcMemoryDetails, JcMemoryDetailsValidityFlags
+    from junkscleaner.services.memory import MEM_REDUCT_DEFAULT_MASK
+
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.WORKING_SETS)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.SYSTEM_CACHE)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.STANDBY_LOW_PRIORITY)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.COMBINED_LIST)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.REGISTRY_CACHE)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.MODIFIED_FILE_CACHE)) != 0
+    assert (MEM_REDUCT_DEFAULT_MASK & int(JcMemoryOperationFlags.STANDBY_LIST)) == 0
+
+    release_calls = 0
+
+    def _mock_release_own() -> None:
+        nonlocal release_calls
+        release_calls += 1
+
+    service = MemoryCleanerService(native_core=native_core)
+    monkeypatch.setattr(service, "release_own_memory", _mock_release_own)
+
+    page = MemoryPage(service=service)
+    try:
+        assert not hasattr(page, "btn_preset_memreduct")
+        assert page._get_selected_mask() > 0
+
+        # Apply details with non-zero modified_bytes, then update_snapshot must preserve it
+        details = JcMemoryDetails(
+            timestamp_ms=100,
+            validity_flags=JcMemoryDetailsValidityFlags(31),
+            memory_load_percent=50,
+            page_size_bytes=4096,
+            physical_total_bytes=16_000_000_000,
+            physical_available_bytes=8_000_000_000,
+            pagefile_total_bytes=20_000_000_000,
+            pagefile_available_bytes=12_000_000_000,
+            commit_total_bytes=8_000_000_000,
+            commit_limit_bytes=20_000_000_000,
+            system_cache_bytes=2_000_000_000,
+            standby_bytes=3_000_000_000,
+            modified_bytes=512_000_000,
+            free_bytes=1_000_000_000,
+            zeroed_bytes=3_488_000_000,
+        )
+        page.apply_memory_details(details)
+        assert page._last_modified_bytes == 512_000_000
+
+        snap = JcSystemSnapshot(
+            timestamp_ms=1000,
+            validity_flags=int(
+                JcSnapshotValidityFlags.MEM_TOTAL
+                | JcSnapshotValidityFlags.MEM_USED
+                | JcSnapshotValidityFlags.MEM_AVAILABLE
+                | JcSnapshotValidityFlags.MEM_CACHED
+            ),
+            cpu_usage_percent=10.0,
+            logical_cpu_cores=8,
+            physical_cpu_cores=4,
+            memory_total_bytes=16_000_000_000,
+            memory_used_bytes=8_000_000_000,
+            memory_available_bytes=8_000_000_000,
+            memory_cached_bytes=3_000_000_000,
+            memory_committed_bytes=0,
+            memory_commit_limit_bytes=0,
+            swap_total_bytes=0,
+            swap_used_bytes=0,
+            process_count=100,
+            thread_count=1000,
+            disks=[],
+        )
+        page.update_snapshot(snap)
+        assert page._last_modified_bytes == 512_000_000
+        assert page.composition_bar._modified == 512_000_000
+
+        # Timer fallback when only WORKING_SETS is checked falls back to safe low-priority + cache
+        page._clear_all_targets()
+        page.cb_working_sets.setChecked(True)
+        started = page.run_background_optimization(reason="Schedule")
+        assert started is True
+        if page._worker is not None:
+            page._worker.wait(5000)
+        assert release_calls >= 1
+    finally:
+        if page._worker is not None and page._worker.isRunning():
+            page._worker.wait(3000)
         page.close()

@@ -24,9 +24,9 @@ Never run cleanup tests against real user or system directories. All deletion te
 - No-admin/non-root mode.
 
 ## 4. Tooling
-Native: GoogleTest or another maintained C++ test framework.
-Python: pytest; pytest-qt for GUI tests where appropriate.
-Static checks: clang-format, clang-tidy, compiler warnings, ruff, mypy where practical.
+Native: Rust `cargo test --workspace` unit, ABI layout, safety, and integration tests (`jc_abi`, `jc_ffi`, `jc_mem_helper`, `jc_platform_windows`).
+Python: `pytest` (including `PySide6` GUI tests under offscreen mode).
+Static checks: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `ruff check app tests`, and `mypy` where practical.
 Security: dependency and static analysis scans in CI.
 
 ## 5. CI matrix

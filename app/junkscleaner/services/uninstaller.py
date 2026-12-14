@@ -7,6 +7,7 @@ import threading
 from junkscleaner.native.ffi import NativeCore, get_native_core
 from junkscleaner.native.types import (
     JcAppIcon,
+    JcAppInstallerType,
     JcAppListResult,
     JcCapabilityFlags,
     JcCleanupReport,
@@ -17,6 +18,7 @@ from junkscleaner.native.types import (
     JcRegistryScanResult,
     JcUninstallResult,
 )
+from junkscleaner.services.activity_store import get_default_activity_store
 from junkscleaner.services.cleaner import ConfirmationRequiredError
 
 logger = logging.getLogger(__name__)
@@ -97,6 +99,17 @@ class UninstallerService:
                     f"Application '{app.display_name}' has no uninstall command. "
                     "Use Force Remove to scan and clean its leftovers directly."
                 )
+            if (
+                prefer_quiet
+                and not app.has_quiet_uninstall
+                and app.installer_type == JcAppInstallerType.MSI
+            ):
+                tokens = command.lower().split()
+                has_quiet_flag = any(
+                    tok.startswith(("/q", "-q")) for tok in tokens
+                )
+                if not has_quiet_flag:
+                    command = f"{command} /qn /norestart"
 
         cancel_token = ctypes.c_int32(0)
         with self._lock:
@@ -163,6 +176,13 @@ class UninstallerService:
             )
             with self._lock:
                 self._audit_history.append(report)
+            if not is_dry_run and report.deleted_count > 0:
+                get_default_activity_store().append(
+                    category="uninstaller",
+                    bytes_reclaimed=report.actual_bytes_deleted,
+                    operation_count=1,
+                    status="Partial" if report.failed_count > 0 else "Success",
+                )
             return report
         finally:
             with self._lock:
@@ -224,6 +244,13 @@ class UninstallerService:
             )
             with self._lock:
                 self._audit_history.append(report)
+            if not is_dry_run and report.deleted_count > 0:
+                get_default_activity_store().append(
+                    category="uninstaller",
+                    bytes_reclaimed=0,
+                    operation_count=1,
+                    status="Partial" if report.failed_count > 0 else "Success",
+                )
             return report
         finally:
             with self._lock:

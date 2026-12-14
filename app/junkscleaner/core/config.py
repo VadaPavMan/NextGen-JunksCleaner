@@ -24,7 +24,7 @@ DEFAULT_EXCLUDED_PROCESSES: list[str] = [
     "fontdrvhost.exe",
 ]
 
-# Full 7-area WinMemoryCleaner default mask:
+# Full 7-area native NT memory optimization default mask:
 # WORKING_SETS (1) | SYSTEM_CACHE (2) | STANDBY_LIST (4) | MODIFIED_LIST (8)
 # | COMBINED_LIST (16) | REGISTRY_CACHE (32) | MODIFIED_FILE_CACHE (64)
 WIN_MEMORY_CLEANER_DEFAULT_MASK: int = 127
@@ -51,7 +51,7 @@ class AppConfig:
 
     def __post_init__(self) -> None:
         if self.memory_excluded_processes is None:
-            # Empty exclusion list matches WinMemoryCleaner (triggers MemoryEmptyWorkingSets)
+            # Empty exclusion list triggers full system-wide MemoryEmptyWorkingSets trim
             self.memory_excluded_processes = []
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,7 +70,7 @@ class AppConfig:
             0, int(data.get("memory_areas_mask", WIN_MEMORY_CLEANER_DEFAULT_MASK))
         )
 
-        # Migrate v1 Safe Core defaults cleanly to WinMemoryCleaner v2 parity defaults
+        # Migrate v1 safe defaults cleanly to v2 7-area defaults
         if raw_version < 2:
             if areas_mask == _LEGACY_SAFE_CORE_MASK:
                 areas_mask = WIN_MEMORY_CLEANER_DEFAULT_MASK

@@ -10,6 +10,7 @@ from junkscleaner.native.types import (
     JcCleanupReport,
     JcScanResult,
 )
+from junkscleaner.services.activity_store import get_default_activity_store
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,13 @@ class JunkCleanerService:
             )
             with self._lock:
                 self._audit_history.append(report)
+            if not is_dry_run and not report.was_cancelled:
+                get_default_activity_store().append(
+                    category="cleanup",
+                    bytes_reclaimed=report.actual_bytes_deleted,
+                    operation_count=1,
+                    status="Partial" if report.failed_count > 0 else "Success",
+                )
             return report
         finally:
             with self._lock:

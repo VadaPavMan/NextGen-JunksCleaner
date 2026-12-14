@@ -114,9 +114,14 @@ def test_dashboard_page_telemetry_display(qapp: QApplication) -> None:
 
     page.update_snapshot(sample_snap)
     assert page.cpu_card.value_label.text() == "42.5%"
-    assert "8 logical cores" in page.cpu_card.subtext_label.text()
+    assert "4C / 8T" in page.cpu_card.subtext_label.text()
     assert page.memory_card.value_label.text() == "50.0%"
     assert page.disk_card.value_label.text() == "50.0%"
+    assert "250 GB" in page.disk_card.avail_value.text()
+    assert page.btn_quick_clean.isEnabled() is True
+    assert page.btn_advanced_clean.isEnabled() is True
+    assert page.btn_view_full_activity.isEnabled() is True
+    assert not hasattr(page, "btn_device_open")
 
 
 def test_cleaner_page_selection_and_preview(qapp: QApplication, native_core: NativeCore) -> None:
@@ -180,7 +185,7 @@ def test_main_window_navigation(
     )
 
     try:
-        assert window.stack.count() == 6
+        assert window.stack.count() == 8
         assert window.stack.currentIndex() == 0  # Dashboard
         assert window.btn_dashboard.iconSize().width() >= 28
         assert window.uninstaller_page.app_table.iconSize().width() >= 30
@@ -193,26 +198,48 @@ def test_main_window_navigation(
         window.btn_cleaner.click()
         assert window.stack.currentIndex() == 1
 
+        # Navigate to Disk Space
+        assert not window.btn_disk_space.icon().isNull()
+        window.btn_disk_space.click()
+        assert window.stack.currentIndex() == 2
+
         # Navigate to Clean Memory
         window.btn_memory.click()
-        assert window.stack.currentIndex() == 2
+        assert window.stack.currentIndex() == 3
 
         # Navigate to Uninstaller (right after Clean Memory, using uninstaller.png)
         assert not window.btn_uninstaller.icon().isNull()
         window.btn_uninstaller.click()
-        assert window.stack.currentIndex() == 3
+        assert window.stack.currentIndex() == 4
+
+        # Navigate to Network Test (right after Uninstaller, using wifi.svg)
+        assert not window.btn_network.icon().isNull()
+        window.btn_network.click()
+        assert window.stack.currentIndex() == 5
 
         # Navigate to Activity
         window.btn_activity.click()
-        assert window.stack.currentIndex() == 4
+        assert window.stack.currentIndex() == 6
 
         # Navigate to Settings
         window.btn_settings.click()
-        assert window.stack.currentIndex() == 5
+        assert window.stack.currentIndex() == 7
 
-        # Navigate back to Dashboard
+        # Navigate back to Dashboard and test Overview redirects
         window.btn_dashboard.click()
         assert window.stack.currentIndex() == 0
+
+        window.dashboard_page.btn_advanced_clean.click()
+        assert window.stack.currentIndex() == 3  # Clean Memory
+
+        window.btn_dashboard.click()
+        window.dashboard_page.btn_view_full_activity.click()
+        assert window.stack.currentIndex() == 6  # Activity Log
+
+        window.btn_dashboard.click()
+        window.dashboard_page.disk_card.btn_analyze.click()
+        assert window.stack.currentIndex() == 2  # Disk Space
+        assert window.disk_space_page.sub_stack.currentIndex() == 3  # Space Analysis tab
 
     finally:
         window.close()
@@ -235,7 +262,28 @@ def test_windowed_mode_responsiveness(
     )
 
     try:
+        window.resize(1060, 680)
+        window.show()
+        qapp.processEvents()
+        # Categorized sidebar at desktop width (>= 980px)
+        assert not window.is_sidebar_collapsed()
+        assert window.sidebar.width() == window.SIDEBAR_EXPANDED_WIDTH
+        section_titles = [lbl.text() for lbl in window._sidebar_sections]
+        assert section_titles == [
+            "STORAGE & CLEANUP",
+            "SYSTEM TOOLS",
+            "NETWORK & LOGS",
+            "APPLICATION",
+        ]
+
         window.resize(880, 560)
+        qapp.processEvents()
+        # Narrow width automatically collapses sidebar into compact icon rail
+        assert window.is_sidebar_collapsed() is True
+        assert window.sidebar.width() == window.SIDEBAR_COLLAPSED_WIDTH
+        assert window.btn_memory.text() == ""
+        assert window.btn_memory.toolTip() == "Clean Memory"
+
         window.btn_memory.click()
         qapp.processEvents()
 
@@ -249,6 +297,23 @@ def test_windowed_mode_responsiveness(
             card = cb.parentWidget()
             assert card is not None
             assert card.height() >= 60, f"Card {card} height collapsed to {card.height()}"
+
+        # Widening past breakpoint expands sidebar back with category headers
+        window.resize(1120, 700)
+        qapp.processEvents()
+        assert window.is_sidebar_collapsed() is False
+        assert window.sidebar.width() == window.SIDEBAR_EXPANDED_WIDTH
+        assert "Clean Memory" in window.btn_memory.text()
+
+        # Manual toggle button pins collapsed and back in both themes
+        window.btn_toggle_sidebar.click()
+        qapp.processEvents()
+        assert window.is_sidebar_collapsed() is True
+        window._apply_theme("light")
+        assert not window.btn_toggle_sidebar.icon().isNull()
+        window.btn_toggle_sidebar.click()
+        qapp.processEvents()
+        assert window.is_sidebar_collapsed() is False
 
     finally:
         window.close()

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from junkscleaner.native.ffi import (
     NativeCore,
+    _encode_cstr,
     find_native_library,
 )
 from junkscleaner.native.types import (
@@ -78,3 +79,16 @@ def test_safe_temp_workspace_safety(safe_temp_workspace: Path) -> None:
     # Ensure it's not root or user home
     assert safe_temp_workspace != Path.home()
     assert safe_temp_workspace != safe_temp_workspace.parent
+
+
+def test_encode_cstr_never_splits_multibyte_utf8() -> None:
+    """UTF-8 fixed C string capping never truncates mid-codepoint."""
+    assert _encode_cstr("abc", 10) == b"abc"
+    # 'é' is 2 bytes; capping at 2 bytes cleanly drops the entire 'é'
+    assert _encode_cstr("a\u00e9b", 2) == b"a"
+    assert _encode_cstr("a\u00e9b", 3) == b"a\xc3\xa9"
+    # '€' is 3 bytes
+    enc_euro = _encode_cstr("ab\u20ac", 4)
+    assert enc_euro == b"ab"
+    assert enc_euro.decode("utf-8") == "ab"
+

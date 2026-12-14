@@ -1,0 +1,13 @@
+[package]
+name = "jc_platform_linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+jc_abi.workspace = true
+libc.workspace = true

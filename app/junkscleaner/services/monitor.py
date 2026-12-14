@@ -6,11 +6,12 @@ from collections import deque
 from collections.abc import Callable
 
 from junkscleaner.native.ffi import NativeCore, get_native_core
-from junkscleaner.native.types import JcSystemSnapshot
+from junkscleaner.native.types import JcDeviceTelemetry, JcHardwareInfo, JcSystemSnapshot
 
 logger = logging.getLogger(__name__)
 
 SnapshotSubscriber = Callable[[JcSystemSnapshot], None]
+TelemetrySubscriber = Callable[[JcDeviceTelemetry], None]
 
 
 class SystemMonitorService:
@@ -37,6 +38,9 @@ class SystemMonitorService:
         self._lock = threading.Lock()
         self._history: deque[JcSystemSnapshot] = deque(maxlen=self._max_history)
         self._subscribers: list[SnapshotSubscriber] = []
+        self._telemetry_subscribers: list[TelemetrySubscriber] = []
+        self._latest_telemetry: JcDeviceTelemetry | None = None
+        self._hardware_info: JcHardwareInfo | None = None
 
         self._running = False
         self._paused = False
@@ -71,18 +75,65 @@ class SystemMonitorService:
             if callback in self._subscribers:
                 self._subscribers.remove(callback)
 
+    def subscribe_telemetry(self, callback: TelemetrySubscriber) -> None:
+        """Register a callback invoked when extended GPU/temp/IO telemetry updates."""
+        with self._lock:
+            if callback not in self._telemetry_subscribers:
+                self._telemetry_subscribers.append(callback)
+
+    def unsubscribe_telemetry(self, callback: TelemetrySubscriber) -> None:
+        """Unregister an extended telemetry subscriber callback."""
+        with self._lock:
+            if callback in self._telemetry_subscribers:
+                self._telemetry_subscribers.remove(callback)
+
+    def get_hardware_info(self) -> JcHardwareInfo | None:
+        """Return cached host hardware inventory or query it lazily."""
+        with self._lock:
+            if self._hardware_info is not None:
+                return self._hardware_info
+        try:
+            info = self._native_core.get_hardware_info()
+            with self._lock:
+                self._hardware_info = info
+            return info
+        except Exception:
+            return None
+
+    def get_latest_telemetry(self) -> JcDeviceTelemetry | None:
+        """Return the most recently captured extended device telemetry, if any."""
+        with self._lock:
+            return self._latest_telemetry
+
     def sample_now(self) -> JcSystemSnapshot:
         """Take an immediate synchronous snapshot and store it in history."""
         snapshot = self._native_core.get_system_snapshot()
+        tel: JcDeviceTelemetry | None = None
+        tel_subs: list[TelemetrySubscriber] = []
+        try:
+            tel = self._native_core.get_device_telemetry()
+        except Exception:
+            tel = None
+
         with self._lock:
             self._history.append(snapshot)
             subscribers = list(self._subscribers)
+            if tel is not None:
+                self._latest_telemetry = tel
+                tel_subs = list(self._telemetry_subscribers)
 
         for sub in subscribers:
             try:
                 sub(snapshot)
             except Exception as e:
                 logger.error("Error in snapshot subscriber callback: %s", e)
+
+        if tel is not None:
+            for tsub in tel_subs:
+                try:
+                    tsub(tel)
+                except Exception as e:
+                    logger.error("Error in telemetry subscriber callback: %s", e)
 
         return snapshot
 

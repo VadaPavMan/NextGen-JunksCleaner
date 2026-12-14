@@ -1,27 +1,27 @@
 # Development Setup
 
 ## Prerequisites
-Install a supported Python 3 version, C/C++ compiler toolchain, CMake, Git, and Qt/PySide6 development dependencies appropriate to the host OS. Exact minimum versions must be selected and pinned by the maintainers.
+Install Python 3.13+, the Rust toolchain (`rustup` / `cargo` 1.85+ with `rustfmt` and `clippy`, paired with MSVC build tools or MinGW GCC + `windres` on Windows), Git, and PySide6 development dependencies appropriate to the host OS.
 
 ## Python environment
 Create a virtual environment and install project dependencies from the repository's pinned dependency metadata. Do not use global Python packages for development.
 
-## Native build
-Use CMake presets for platform/compiler configurations. Build out of source in a dedicated build directory. Keep generated binaries out of source control unless a specific release artifact policy says otherwise.
-
-Typical workflow (adapt preset names to the actual CMakePresets.json):
-```bash
-cmake --preset <developer-preset>
-cmake --build --preset <developer-preset>
-ctest --preset <developer-preset>
+## Native build (Rust Cargo Workspace)
+Build and test the native Rust core under `src/rust/`:
+```powershell
+cd src/rust
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --workspace --release
 ```
 
 ## Python checks
-```bash
+```powershell
+python -m ruff check app tests
 python -m pytest
-python -m ruff check .
 ```
-Commands are examples until matching config files and presets are committed.
+(`app/junkscleaner/native/ffi.py` discovers `src/rust/target/release` automatically; set `JC_NATIVE_LIB_DIR` only to override explicitly.)
 
 ## Run
 Launch the Python package using its documented development entry point. Ensure the matching native library is discoverable and ABI-compatible.

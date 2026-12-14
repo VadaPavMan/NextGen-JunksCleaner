@@ -23,7 +23,7 @@ It is not intended to be a magical one-click performance booster. The product sh
 - General-purpose registry cleaning or registry repair (exception: scoped, preview-first, per-application post-uninstall leftover key removal restricted strictly to verified entries created by the uninstalled application and confirmed explicitly by the user).
 - Driver updates.
 - Antivirus or malware removal.
-- Automatic deletion of downloads, documents, photos, browser profiles, or user-created content.
+- Automatic deletion of downloads, documents, photos, browser profiles, or user-created content (exception: interactive Large File Cleanup and Duplicate Cleanup where the user inspects scan results, manually selects files to delete vs keep, confirms the operation, and items move to Recycle Bin / Trash by default per ADR-0006).
 - Automatic service disabling or startup optimization.
 - Guaranteed FPS, battery-life, boot-time, or performance improvements.
 - Kernel drivers, kernel modules, or undocumented system hooks.
@@ -47,12 +47,24 @@ It is not intended to be a magical one-click performance booster. The product sh
 3. UI shows timestamped values and indicates unavailable metrics.
 4. Monitoring stops or slows when the app is minimized, according to settings.
 
+### Disk space analysis, Deep Cleanup, Large File & Duplicate Cleanup
+1. User selects a Disk Space workflow (Deep Cleanup targets, Disk Space Analysis root/drive, Large File threshold scan, or Duplicate File hash scan).
+2. Native Rust engine traverses eligible drives/directories in a background worker supporting cooperative cancellation and skips symlinks/reparse points, mount boundaries, and protected OS internals.
+3. UI displays categorized results (junk categories, folder/category breakdown, large files, or SHA-256 duplicate groups) with no automatic deletion.
+4. User manually selects items/copies to keep or delete and confirms explicitly.
+5. Engine revalidates paths at execution time against OS-protected blocklists, symlink/TOCTOU checks, and file locks, moving user files to Recycle Bin / Trash by default (or permanent deletion when opted in) and logging only privacy-minimal summary totals.
+
 ### Memory operation
 1. User selects an explicitly described operation.
 2. App explains its effect, platform requirement, and possible downside.
 3. User confirms.
 4. The native backend performs only that operation.
 5. Before/after measurements are shown without claiming that all freed cache equals improved performance.
+
+### Network test & local diagnostics
+1. User opens **Network Test** directly below **Uninstaller** to inspect local adapter and Wi-Fi radio telemetry (SSID/BSSID, RSSI, band/channel, PHY generation, WPA2/WPA3 security grade, IPv4/IPv6, gateway, DNS, MAC/OUI vendor) and live PC TCP/UDP sockets mapped to processes.
+2. External probes (Public IP/ISP edge trace, DNS resolver benchmark, multi-stream HTTPS Download/Upload speed test with loaded-latency bufferbloat rating, Ping, and Traceroute) execute **only** when explicitly initiated by the user and support cooperative cancellation.
+3. Local Wi-Fi/LAN discovery sweeps at most a `/24` IPv4 subnet (`<= 254` hosts), and the read-only TCP port/service inspector strictly rejects non-local/public IP addresses.
 
 ## 6. UX principles
 - Clear labels; no ambiguous "Boost" button.

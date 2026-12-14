@@ -38,7 +38,7 @@ Threats include path traversal, symlink/reparse-point escapes, time-of-check/tim
 ## 6. Native boundary
 - Validate pointers, lengths, enum values, flags, and structure sizes.
 - Use fixed-width integer types.
-- Catch all C++ exceptions before crossing C ABI.
+- Catch all native panics (`ffi_guard` / `catch_unwind`) before crossing C ABI.
 - Never expose raw internal pointers without a documented lifetime.
 - Avoid unsafe deserialization and shell command construction.
 - Do not execute commands assembled from user-controlled strings.
@@ -61,3 +61,28 @@ Threats include path traversal, symlink/reparse-point escapes, time-of-check/tim
 
 ## 9. Security tests
 Test path traversal, symlink escape, reparse points, mount boundary, malformed names, Unicode names, permission denied, locked files, race conditions, empty paths, root paths, and cancellation.
+
+
+## 3A. Disk Space Analysis, Deep Cleanup & User-Selected Deletion Policy (ADR-0006)
+While legacy Quick Junk Cleanup (`jc_scan_cleanup_targets` / `jc_execute_cleanup`) remains restricted strictly to allow-listed temporary roots, owner-approved **ADR-0006** governs the Disk Space suite:
+
+1. **Deep Cleanup (Multi-Target Junk Remover):**
+   - Only targets registered in the native target catalog (`user_temp`, `system_temp`, `win_update_cache`, `wer_reports`, `memory_dumps`, `thumb_cache`, `shader_cache`, `browser_cache`, `recycle_bin`) are eligible.
+   - Browser cache targets clean **only** cache subdirectories (`Cache`, `Cache_Data`, `Code Cache`, `GPUCache`, `cache2`) and **never** credentials, cookies, bookmarks, history, or extensions; active running browsers are skipped.
+   - `recycle_bin` / Trash cleanup is opt-in (`default_enabled = false`) and requires explicit selection and confirmation.
+
+2. **Large File & Duplicate Cleanup:**
+   - May scan fixed local drives or user-selected directories, skipping symlinks/junctions/reparse points and protected OS/program paths by default.
+   - Scanning NEVER modifies or deletes files.
+   - Every item requires explicit user selection and confirmation (`ConfirmationRequiredError` enforced in the Python service layer).
+   - Duplicate groups enforce keeping at least one copy by default unless explicitly overridden.
+   - Confirmed deletions move user-selected files to **OS Recycle Bin / FreeDesktop Trash** by default (`JC_DELETE_MODE_TRASH`), with permanent deletion (`JC_DELETE_MODE_PERMANENT`) available only when explicitly selected.
+
+3. **Immutable Execution-Time Path Protection (`is_protected_system_path`):**
+   - Before deleting or moving any path, the native Rust core unconditionally rejects:
+     - symlinks, NTFS junctions, and Windows reparse points;
+     - drive roots, filesystem `/`, and user profile home roots themselves;
+     - Windows OS/program internals (`%SystemRoot%` / `C:\Windows`, `Program Files`, `Program Files (x86)`, `System Volume Information`, `$Recycle.Bin`, `Recovery`, `Boot`, `EFI`, `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `NTUSER.DAT`, `UsrClass.dat`, `%LOCALAPPDATA%\Packages`, `%LOCALAPPDATA%\Microsoft\Windows`);
+     - Linux OS directories (`/bin`, `/sbin`, `/lib*`, `/usr`, `/etc`, `/boot`, `/dev`, `/proc`, `/sys`, `/run`, `/snap`, `/var/lib`, `/lost+found`);
+     - locked/in-use files and files modified after scan when expected size/mtime TOCTOU guards are set.
+   - Hardlinks sharing identical `(volume_serial, file_index)` / `(st_dev, st_ino)` are filtered during duplicate detection so they cannot cause false-positive deletion or broken system hardlinks.

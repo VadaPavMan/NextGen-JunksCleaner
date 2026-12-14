@@ -1,4 +1,4 @@
-"""Memory management orchestration service: C++ Safe Core, scoped UAC helper,
+"""Memory management orchestration service: native Rust Safe Core, scoped UAC helper,
 foreground-protected exclusions, auto-optimization scheduler, and benchmarking.
 """
 
@@ -39,6 +39,7 @@ from junkscleaner.native.types import (
     format_bytes,
     format_signed_bytes,
 )
+from junkscleaner.services.activity_store import get_default_activity_store
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,18 @@ SAFE_CORE_DEFAULT_MASK: int = int(
 )
 
 WINMEM_PARITY_DEFAULT_MASK: int = WIN_MEMORY_CLEANER_DEFAULT_MASK
+
+# Mem Reduct REDUCT_MASK_DEFAULT parity: trims Working Sets, System File Cache,
+# Low-Priority Standby List, Combined Page Lists, Registry Cache, Modified File Cache
+# while avoiding full Standby/Modified freezes by default.
+MEM_REDUCT_DEFAULT_MASK: int = int(
+    JcMemoryOperationFlags.WORKING_SETS
+    | JcMemoryOperationFlags.SYSTEM_CACHE
+    | JcMemoryOperationFlags.STANDBY_LOW_PRIORITY
+    | JcMemoryOperationFlags.COMBINED_LIST
+    | JcMemoryOperationFlags.REGISTRY_CACHE
+    | JcMemoryOperationFlags.MODIFIED_FILE_CACHE
+)
 
 PRIVILEGED_MEMORY_MASK: int = int(
     JcMemoryOperationFlags.WORKING_SETS
@@ -63,7 +76,7 @@ PRIVILEGED_MEMORY_MASK: int = int(
 
 
 def find_mem_helper(native_core: NativeCore | None = None) -> Path | None:
-    """Locate the native C++ elevated UAC memory helper (jc_mem_helper.exe)."""
+    """Locate the elevated UAC memory helper (jc_mem_helper.exe)."""
     if platform.system() != "Windows":
         return None
 
@@ -77,11 +90,14 @@ def find_mem_helper(native_core: NativeCore | None = None) -> Path | None:
         candidates.append(Path(env_dir) / "jc_mem_helper.exe")
 
     base = Path(__file__).resolve()
+    repo_root = base.parents[3]
     candidates.extend(
         [
             base.parents[1] / "native" / "bin" / "jc_mem_helper.exe",
-            base.parents[3] / "build" / "bin" / "jc_mem_helper.exe",
-            Path.cwd() / "build" / "bin" / "jc_mem_helper.exe",
+            repo_root / "src" / "rust" / "target" / "release" / "jc_mem_helper.exe",
+            repo_root / "src" / "rust" / "target" / "debug" / "jc_mem_helper.exe",
+            Path.cwd() / "src" / "rust" / "target" / "release" / "jc_mem_helper.exe",
+            Path.cwd() / "src" / "rust" / "target" / "debug" / "jc_mem_helper.exe",
         ]
     )
 
@@ -115,8 +131,8 @@ MEMORY_OPERATION_SPECS: dict[JcMemoryOperationFlags, MemoryOperationSpec] = {
         is_advanced=True,
         api_summary="NtSetSystemInformation(80, MemoryEmptyWorkingSets=2) / EmptyWorkingSet",
         description=(
-            "Moves pages out of all user & system working sets (when exclusions are empty, "
-            "matching WinMemoryCleaner) or non-excluded background apps into Modified/Standby."
+            "Moves pages out of all user & system working sets (when exclusions are empty) "
+            "or non-excluded background apps into Modified/Standby."
         ),
         tradeoff_warning=(
             "Delivers maximum RAM % reduction; may cause brief page faults on next app focus."
@@ -204,7 +220,7 @@ MEMORY_OPERATION_SPECS: dict[JcMemoryOperationFlags, MemoryOperationSpec] = {
     ),
 }
 
-# Exact WinMemoryCleaner execution order:
+# Canonical execution order:
 # Working Sets -> System File Cache -> Modified -> Standby -> Low-Priority Standby
 # -> Combined Page List -> Registry Cache -> Modified File Cache
 ORDERED_MEMORY_OPERATIONS: tuple[JcMemoryOperationFlags, ...] = (
@@ -224,7 +240,8 @@ class ProcessExclusionList:
 
     def __init__(self, initial_names: list[str] | None = None) -> None:
         source = initial_names if initial_names is not None else list(DEFAULT_EXCLUDED_PROCESSES)
-        self._names: list[str] = self._deduplicate(source)
+        self._stem_keys: set[str] = set()
+        self._names: list[str] = self._deduplicate_into_set(source, self._stem_keys)
 
     @staticmethod
     def normalize(name: str) -> str:
@@ -238,16 +255,15 @@ class ProcessExclusionList:
         return lower
 
     @classmethod
-    def _deduplicate(cls, names: list[str]) -> list[str]:
-        seen: set[str] = set()
+    def _deduplicate_into_set(cls, names: list[str], seen_out: set[str]) -> list[str]:
         result: list[str] = []
         for raw in names:
             clean = cls.normalize(raw)
             if not clean:
                 continue
             key = cls._stem_key(clean)
-            if key not in seen:
-                seen.add(key)
+            if key not in seen_out:
+                seen_out.add(key)
                 result.append(clean)
         return result
 
@@ -259,19 +275,23 @@ class ProcessExclusionList:
         if not clean:
             return False
         key = self._stem_key(clean)
-        if any(self._stem_key(existing) == key for existing in self._names):
+        if key in self._stem_keys:
             return False
+        self._stem_keys.add(key)
         self._names.append(clean)
         return True
 
     def remove(self, name: str) -> bool:
         key = self._stem_key(name)
-        before = len(self._names)
+        if key not in self._stem_keys:
+            return False
+        self._stem_keys.discard(key)
         self._names = [item for item in self._names if self._stem_key(item) != key]
-        return len(self._names) < before
+        return True
 
     def reset_defaults(self) -> None:
-        self._names = self._deduplicate(list(DEFAULT_EXCLUDED_PROCESSES))
+        self._stem_keys.clear()
+        self._names = self._deduplicate_into_set(list(DEFAULT_EXCLUDED_PROCESSES), self._stem_keys)
 
 
 @dataclass(frozen=True)
@@ -465,20 +485,31 @@ class MemoryCleanerService:
             and self._helper_path.is_file()
         )
 
-    @staticmethod
-    def release_own_memory() -> None:
+    _WIN_OWN_TRIM_FNS: tuple[Any, Any] | None = None
+
+    @classmethod
+    def _get_win_own_trim_fns(cls) -> tuple[Any, Any] | None:
+        if cls._WIN_OWN_TRIM_FNS is None and platform.system() == "Windows":
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+            psapi.EmptyWorkingSet.restype = wintypes.BOOL
+            cls._WIN_OWN_TRIM_FNS = (k32.GetCurrentProcess, psapi.EmptyWorkingSet)
+        return cls._WIN_OWN_TRIM_FNS
+
+    @classmethod
+    def release_own_memory(cls) -> None:
         """Trim this application's own managed heap and working set safely."""
         gc.collect()
         if platform.system() == "Windows":
             try:
-                from ctypes import wintypes
-
-                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-                psapi = ctypes.WinDLL("psapi", use_last_error=True)
-                k32.GetCurrentProcess.restype = wintypes.HANDLE
-                psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
-                psapi.EmptyWorkingSet.restype = wintypes.BOOL
-                psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+                fns = cls._get_win_own_trim_fns()
+                if fns is not None:
+                    get_curr, empty_ws = fns
+                    empty_ws(get_curr())
             except Exception:
                 pass
 
@@ -519,7 +550,7 @@ class MemoryCleanerService:
             return self._exclusions.items()
 
     def clear_excluded_processes(self) -> list[str]:
-        """Clear all exclusions to enable full WinMemoryCleaner MemoryEmptyWorkingSets mode."""
+        """Clear all exclusions to enable full MemoryEmptyWorkingSets trimming."""
         with self._lock:
             self._exclusions = ProcessExclusionList([])
             self._persist_exclusions()
@@ -736,6 +767,8 @@ class MemoryCleanerService:
                 excluded_processes=exclusions,
                 trim_own_working_set=trim_own,
             )
+            if trim_own:
+                self.release_own_memory()
 
         status_label = self._derive_ex_status_label(result)
         for rep in result.op_reports:
@@ -756,6 +789,18 @@ class MemoryCleanerService:
         )
         with self._lock:
             self._audit_history.append(entry)
+
+        avail_delta = max(
+            0,
+            result.after_details.physical_available_bytes
+            - result.before_details.physical_available_bytes,
+        )
+        get_default_activity_store().append(
+            category="memory",
+            bytes_reclaimed=avail_delta,
+            operation_count=max(1, len(result.op_reports)),
+            status=status_label,
+        )
 
         return result
 
@@ -781,6 +826,13 @@ class MemoryCleanerService:
 
         with self._lock:
             self._audit_history.append(entry)
+
+        get_default_activity_store().append(
+            category="memory",
+            bytes_reclaimed=result.bytes_reclaimed,
+            operation_count=1,
+            status=status_label,
+        )
 
         return result
 

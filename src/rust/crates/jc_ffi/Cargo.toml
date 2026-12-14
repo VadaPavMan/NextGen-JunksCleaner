@@ -1,0 +1,17 @@
+[package]
+name = "jc_ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "junkscleaner_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jc_abi.workspace = true
+jc_core.workspace = true

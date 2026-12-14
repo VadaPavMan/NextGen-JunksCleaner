@@ -28,6 +28,8 @@ CMakeUserPresets.json
 out/
 bin/
 lib/
+target/
+src/rust/target/
 *.obj
 *.o
 *.a

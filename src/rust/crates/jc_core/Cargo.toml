@@ -1,0 +1,19 @@
+[package]
+name = "jc_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jc_abi.workspace = true
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+jc_platform_windows.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+jc_platform_linux.workspace = true
